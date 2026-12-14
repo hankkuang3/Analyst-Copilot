@@ -1,0 +1,20 @@
+{
+  "id": "cockpit_20261124_065147_5fb0c7",
+  "title": "FPD 30+ 笔数率 预警下钻分析（2026-07）",
+  "scenario": "drilldown",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-11-24T14:51:47+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261124_065147_5fb0c7.md",
+  "metadata": {
+    "metric": "risk_fpd30_order_rate",
+    "current_period": "2026-07",
+    "dimensions": [
+      "channel",
+      "segment"
+    ]
+  }
+}

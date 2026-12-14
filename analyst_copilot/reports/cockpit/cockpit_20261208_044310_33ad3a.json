@@ -1,0 +1,25 @@
+{
+  "id": "cockpit_20261208_044310_33ad3a",
+  "title": "新老客结构 CSI 趋势分析",
+  "scenario": "trend",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-08T12:43:10+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261208_044310_33ad3a.md",
+  "metadata": {
+    "metrics": [
+      "csi_customer_type"
+    ],
+    "window": {
+      "start": "2025-12",
+      "end": "2026-11",
+      "months": 12
+    },
+    "knowledge_citations": 3,
+    "hitl_status": "continue",
+    "run_id": "run_20261208_044310_80d958"
+  }
+}

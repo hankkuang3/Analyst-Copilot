@@ -1,0 +1,25 @@
+{
+  "id": "cockpit_20261127_054039_a4d6a1",
+  "title": "MOB12-90+ 金额率 趋势分析",
+  "scenario": "trend",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-11-27T13:40:39+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261127_054039_a4d6a1.md",
+  "metadata": {
+    "metrics": [
+      "risk_mob12_90_amount_rate"
+    ],
+    "window": {
+      "start": "2025-12",
+      "end": "2026-11",
+      "months": 12
+    },
+    "knowledge_citations": 4,
+    "hitl_status": "continue",
+    "run_id": "run_20261127_054039_d02013"
+  }
+}

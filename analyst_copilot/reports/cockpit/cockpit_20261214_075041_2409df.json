@@ -1,0 +1,25 @@
+{
+  "id": "cockpit_20261214_075041_2409df",
+  "title": "放款总量 趋势分析",
+  "scenario": "trend",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-14T15:50:41+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261214_075041_2409df.md",
+  "metadata": {
+    "metrics": [
+      "disburse_amount"
+    ],
+    "window": {
+      "start": "2025-12",
+      "end": "2026-11",
+      "months": 12
+    },
+    "knowledge_citations": 4,
+    "hitl_status": "continue",
+    "run_id": "run_20261214_075029_d4ee08"
+  }
+}

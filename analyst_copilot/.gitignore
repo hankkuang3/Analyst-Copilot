@@ -1,4 +1,4 @@
 __pycache__/
 *.py[cod]
-logs/
-reports/cockpit/
+# logs/ 与 reports/cockpit/ 现已纳入版本留档（见 docs/archive_20261214_recovery.md）。
+# 运行期 uvicorn *.log 仍由根目录 .gitignore 的 `*.log` 规则忽略。

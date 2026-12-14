@@ -1,0 +1,25 @@
+{
+  "id": "cockpit_20261214_061517_2f9928",
+  "title": "FPD 30+ 金额率 趋势分析",
+  "scenario": "trend",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-14T14:15:17+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261214_061517_2f9928.md",
+  "metadata": {
+    "metrics": [
+      "risk_fpd30_amount_rate"
+    ],
+    "window": {
+      "start": "2026-06",
+      "end": "2026-11",
+      "months": 6
+    },
+    "knowledge_citations": 4,
+    "hitl_status": "continue",
+    "run_id": "run_20261214_061502_416029"
+  }
+}

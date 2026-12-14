@@ -1,0 +1,22 @@
+{
+  "id": "cockpit_20261214_075515_2e5eb7",
+  "title": "放款笔数 预警下钻分析（2026-11）",
+  "scenario": "drilldown",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-14T15:55:15+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261214_075515_2e5eb7.md",
+  "metadata": {
+    "metric": "order_disburse_cnt",
+    "current_period": "2026-11",
+    "dimensions": [
+      "channel"
+    ],
+    "knowledge_citations": 4,
+    "hitl_status": "continue",
+    "run_id": "run_20261214_075456_d2341a"
+  }
+}

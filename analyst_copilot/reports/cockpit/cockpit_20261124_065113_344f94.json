@@ -1,0 +1,21 @@
+{
+  "id": "cockpit_20261124_065113_344f94",
+  "title": "申请笔数 预警下钻分析（2026-02）",
+  "scenario": "drilldown",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-11-24T14:51:13+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261124_065113_344f94.md",
+  "metadata": {
+    "metric": "order_apply_cnt",
+    "current_period": "2026-02",
+    "dimensions": [
+      "channel",
+      "segment",
+      "score_band"
+    ]
+  }
+}

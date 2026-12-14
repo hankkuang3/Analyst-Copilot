@@ -1,0 +1,28 @@
+{
+  "id": "cockpit_20261208_044417_26357e",
+  "title": "笔数通过率、笔数放款率、申请笔数、放款总量 趋势分析",
+  "scenario": "trend",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-08T12:44:17+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261208_044417_26357e.md",
+  "metadata": {
+    "metrics": [
+      "order_pass_rate",
+      "order_disburse_rate",
+      "order_apply_cnt",
+      "disburse_amount"
+    ],
+    "window": {
+      "start": "2025-12",
+      "end": "2026-11",
+      "months": 12
+    },
+    "knowledge_citations": 7,
+    "hitl_status": "continue",
+    "run_id": "run_20261208_044417_006fcd"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "cockpit_20261124_063359_4434c0",
+  "title": "笔数通过率 预警下钻分析（2026-11）",
+  "scenario": "backtest",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": "channel",
+    "value": "digital"
+  },
+  "created_at": "2026-11-24T14:33:59+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261124_063359_4434c0.md",
+  "metadata": {
+    "thresholds": [
+      580,
+      620,
+      650
+    ],
+    "window": {
+      "start": "2026-06",
+      "end": "2026-11",
+      "months": 6
+    }
+  }
+}
