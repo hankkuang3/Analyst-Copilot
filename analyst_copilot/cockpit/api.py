@@ -40,9 +40,14 @@ from analyst_copilot.cockpit.knowledge import (
 )
 from analyst_copilot.cockpit.metrics import (
     DIMENSION_COLUMNS,
+    PRICING_LAYERS,
+    adjustment_snapshot,
+    limit_price_matrix,
     metric_breakdowns,
     migration_snapshot,
     metric_series,
+    pricing_series,
+    pricing_snapshot,
     resolve_bucket,
     roll_rate_snapshot,
     vintage_snapshot,
@@ -228,6 +233,7 @@ DIMENSION_LABELS = {
     "tenor": "期限",
     "pricing_bucket": "定价",
     "ticket_bucket": "件均",
+    "risk_grade": "风险分档",
 }
 
 
@@ -240,7 +246,12 @@ def health(
         table: int(
             warehouse.query_df(f"SELECT COUNT(*) AS n FROM {table}")["n"].iloc[0]
         )
-        for table in ("fact_application", "fact_repayment", "dim_person")
+        for table in (
+            "fact_application",
+            "fact_repayment",
+            "fact_limit_price_event",
+            "dim_person",
+        )
     }
     return {
         "status": "ok",
@@ -249,6 +260,7 @@ def health(
         "applications": counts["fact_application"],
         "snapshots": counts["fact_repayment"],
         "customers": counts["dim_person"],
+        "limit_price_events": counts["fact_limit_price_event"],
         "metrics": len(catalog.metrics),
         "disclaimers": _disclaimers(),
     }
@@ -403,6 +415,58 @@ def read_metric_breakdowns(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     payload["filters"] = {"dimensions": payload.pop("dimensions", None) or None}
+    payload["disclaimers"] = _disclaimers()
+    return payload
+
+
+@app.get("/api/pricing")
+def read_pricing(
+    as_of: str | None = Query(default=None, description="观察月末，YYYY-MM"),
+    dimension: str | None = Query(default=None, description="筛选维度"),
+    value: str | None = Query(default=None, description="维度取值"),
+    lookback: int = Query(default=12, ge=3, le=24),
+    matrix_lookback: int = Query(default=3, ge=1, le=12),
+    adjustment_lookback: int = Query(default=6, ge=1, le=12),
+    warehouse: CockpitWarehouse = Depends(get_warehouse),
+    catalog: Catalog = Depends(get_catalog),
+) -> dict[str, Any]:
+    """定额定价（额度/定价）监控快照：指标、分档、矩阵与调整事件。"""
+
+    period = _check_period(warehouse, as_of)
+    _check_lookback(lookback)
+    dimension, value = _check_filter(warehouse, dimension, value)
+    start = month_add(period, -(lookback - 1))
+    payload = pricing_snapshot(warehouse, period, dimension, value)
+    payload["layers"] = [dict(layer) for layer in PRICING_LAYERS]
+    payload["series"] = pricing_series(warehouse, start, period, dimension, value)
+    payload["by_grade"] = pricing_series(
+        warehouse, period, period, dimension, value, group_by="risk_grade"
+    )
+    payload["matrix"] = limit_price_matrix(
+        warehouse, period, matrix_lookback, dimension, value
+    )
+    payload["adjustments"] = adjustment_snapshot(
+        warehouse, period, adjustment_lookback, dimension, value
+    )
+    payload["window"] = {"start": start, "end": period}
+    payload["filters"] = {"dimension": dimension, "value": value}
+    payload["disclaimers"] = _disclaimers()
+    return payload
+
+
+@app.get("/api/limit-price-matrix")
+def read_limit_price_matrix(
+    as_of: str | None = Query(default=None, description="观察月末，YYYY-MM"),
+    lookback: int = Query(default=3, ge=1, le=12),
+    dimension: str | None = Query(default=None, description="筛选维度"),
+    value: str | None = Query(default=None, description="维度取值"),
+    warehouse: CockpitWarehouse = Depends(get_warehouse),
+) -> dict[str, Any]:
+    """风险分档 x 定价分档 的额度/定价矩阵（仅描述性）。"""
+
+    period = _check_period(warehouse, as_of)
+    dimension, value = _check_filter(warehouse, dimension, value)
+    payload = limit_price_matrix(warehouse, period, lookback, dimension, value)
     payload["disclaimers"] = _disclaimers()
     return payload
 

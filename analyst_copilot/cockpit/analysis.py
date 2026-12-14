@@ -362,6 +362,26 @@ def metric_sql(
             f" AND {_sql_literal(latest)}{where}\n"
             f"GROUP BY cohort{group_clause}\nORDER BY cohort"
         )
+    if metric.domain == "pricing":
+        return (
+            "SELECT apply_month AS period"
+            f"{group_select}, COUNT(*) AS order_apply_cnt,"
+            " COALESCE(SUM(preapproval_flag), 0) AS preapproval_cnt,"
+            " COALESCE(SUM(CASE WHEN approved = 1 THEN 1 ELSE 0 END), 0) AS pass_cnt,"
+            " COALESCE(SUM(CASE WHEN disbursed = 1 THEN 1 ELSE 0 END), 0) AS disburse_cnt,"
+            " COALESCE(SUM(CASE WHEN approved = 1 THEN credit_limit ELSE 0 END), 0) AS credit_limit_total,"
+            " COALESCE(SUM(cap_hit), 0) AS cap_hit_cnt,"
+            " COALESCE(AVG(utilization_pre), 0) AS avg_utilization_pre,"
+            " COALESCE(SUM(CASE WHEN approved = 1 THEN credit_limit / NULLIF(income, 0) ELSE 0 END), 0) AS limit_to_income_sum,"
+            " COALESCE(SUM(CASE WHEN disbursed = 1 THEN pricing ELSE 0 END), 0) AS pricing_sum,"
+            " COALESCE(SUM(CASE WHEN disbursed = 1 AND risk_grade = 'A' THEN pricing ELSE 0 END), 0) AS pricing_sum_a,"
+            " COALESCE(SUM(CASE WHEN disbursed = 1 AND risk_grade = 'D' THEN pricing ELSE 0 END), 0) AS pricing_sum_d\n"
+            "FROM fact_application\n"
+            f"WHERE apply_month BETWEEN {_sql_literal(start_period)}"
+            f" AND {_sql_literal(end_period)}{where}\n"
+            f"GROUP BY apply_month{group_clause}\n"
+            "ORDER BY apply_month"
+        )
     if metric.domain == "variables":
         feature = metric.extra.get("feature", "score")
         return (

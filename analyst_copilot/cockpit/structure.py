@@ -27,6 +27,7 @@ _DIMENSION_ORDERS = {
     "tenor": ["3", "6", "12", "24"],
     "ticket_bucket": ["<5k", "5-10k", "10-20k", "20-50k", "≥50k", "未放款"],
     "pricing_bucket": ["<8%", "8-12%", "12-18%", "18-24%", "≥24%"],
+    "risk_grade": ["A", "B", "C", "D"],
 }
 
 DIMENSION_LABELS = {
@@ -35,6 +36,7 @@ DIMENSION_LABELS = {
     "tenor": "期限",
     "ticket_bucket": "件均",
     "pricing_bucket": "定价",
+    "risk_grade": "风险分档",
     "channel": "渠道",
     "product": "产品",
     "segment": "客群",

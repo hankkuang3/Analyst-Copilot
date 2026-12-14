@@ -33,6 +33,7 @@
 
   <nav class="tabs" id="tabs">
     <button type="button" data-tab="overview" class="active">总览</button>
+    <button type="button" data-tab="pricing">定额定价</button>
     <button type="button" data-tab="alerts">预警中心</button>
     <button type="button" data-tab="metrics">指标明细</button>
     <button type="button" data-tab="analysis">专题分析</button>
@@ -139,6 +140,52 @@
       </div>
     </section>
 
+    <section class="tab-panel" id="tab-pricing">
+      <div class="card">
+        <div class="card-head">
+          <h2>定额定价监控</h2>
+          <span class="hint" id="pricing-hint"></span>
+        </div>
+        <p class="small muted">
+          仅做描述性监控与待验证假设：不自动调额/调价、不产出可上线策略；全部为虚构模拟数据（SIM-*），需人工复核。
+        </p>
+        <div class="kpi-grid" id="pricing-kpis"></div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>定价与额度趋势</h2>
+            <select id="pricing-trend-metric"></select>
+          </div>
+          <div id="pricing-trend" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>风险分档结构（ABCD）</h2>
+            <span class="hint" id="pricing-grade-hint"></span>
+          </div>
+          <div id="pricing-grade-table"></div>
+        </div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>风险分档 × 定价分档 矩阵</h2>
+            <span class="hint" id="pricing-matrix-hint"></span>
+          </div>
+          <div id="pricing-matrix" class="heatmap"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>调额 / 调价事件</h2>
+            <span class="hint" id="pricing-adjust-hint"></span>
+          </div>
+          <div id="pricing-adjust-table"></div>
+          <div id="pricing-adjust-recent"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="tab-panel" id="tab-alerts">
       <div class="toolbar">
         <strong id="alert-summary">预警</strong>
@@ -157,6 +204,7 @@
             <option value="variable">变量稳定性</option>
             <option value="rank_inversion">排序倒挂</option>
             <option value="model_drift">模型漂移</option>
+            <option value="adjustment">定额定价事件</option>
           </select>
         </label>
       </div>
@@ -229,6 +277,7 @@
                     <option value="tenor">期限</option>
                     <option value="ticket_bucket">件均</option>
                     <option value="pricing_bucket">定价</option>
+                    <option value="risk_grade">风险分档</option>
                     <option value="product">产品</option>
                     <option value="region">区域</option>
                     <option value="score_band" selected>评分分档</option>

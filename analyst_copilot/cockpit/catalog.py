@@ -14,12 +14,13 @@ from typing import Any
 import yaml
 
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
-METRIC_FILES = ("operational.yaml", "risk.yaml", "variables.yaml")
+METRIC_FILES = ("operational.yaml", "risk.yaml", "variables.yaml", "pricing.yaml")
 
 DOMAIN_LABELS = {
     "operational": "运营漏斗",
     "risk": "风险表现",
     "variables": "变量稳定性",
+    "pricing": "定额定价",
 }
 
 
@@ -189,6 +190,33 @@ def _expand_risk(payload: dict[str, Any]) -> tuple[list[Metric], list[RiskBucket
     return metrics, buckets
 
 
+def _expand_pricing(payload: dict[str, Any]) -> list[Metric]:
+    dimensions = tuple(payload.get("dimensions", ()))
+    metrics: list[Metric] = []
+    for item in payload.get("metrics", []):
+        extra: dict[str, Any] = {}
+        if item.get("layer"):
+            extra["layer"] = item["layer"]
+        if item.get("layer_label"):
+            extra["layer_label"] = item["layer_label"]
+        metrics.append(
+            Metric(
+                code=item["code"],
+                name=item["name"],
+                domain="pricing",
+                entity=item.get("entity", "ratio"),
+                unit=item.get("unit", ""),
+                description=item.get("description", ""),
+                numerator=item.get("numerator"),
+                denominator=item.get("denominator"),
+                dimensions=dimensions,
+                higher_is_worse=bool(item.get("higher_is_worse", False)),
+                extra=extra,
+            )
+        )
+    return metrics
+
+
 def _expand_variables(payload: dict[str, Any]) -> list[Metric]:
     dimensions = tuple(payload.get("dimensions", ()))
     metrics: list[Metric] = []
@@ -230,6 +258,7 @@ def load_catalog(config_dir: Path | str | None = None) -> Catalog:
     risk_metrics, buckets = _expand_risk(payloads["risk.yaml"])
     metrics.extend(risk_metrics)
     metrics.extend(_expand_variables(payloads["variables.yaml"]))
+    metrics.extend(_expand_pricing(payloads["pricing.yaml"]))
 
     registry: dict[str, Metric] = {}
     for metric in metrics:

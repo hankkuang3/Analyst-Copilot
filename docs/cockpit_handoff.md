@@ -3,7 +3,7 @@
 > 用途：**让新的会话或新 agent 在没有上下文的情况下，读完本文档即可继续开发。**
 > 适用范围：`analyst_copilot/cockpit/`（后端 API + 分析引擎）、`dashboard/`（前端）、`rag_knowledge/`（知识库）。
 > 最近更新：2026-12-14
-> 当前测试基线：`287 passed, 47 subtests passed`（`python -m pytest -q`，约 26s）
+> 当前测试基线：`315 passed, 49 subtests passed`（`python -m pytest -q`，约 37s）
 
 ---
 
@@ -26,7 +26,8 @@
 - ✅ 总览补强（P0/P1/P2）：金额口径逾期率 + 放款规模 KPI、vintage 账龄曲线、cohort 成熟度提示
 - ✅ 总览口径与布局：KPI 按「运营 → 规模 → 风险 → 监控」重排为 14 张；Vintage 支持「金额 / 笔数」双口径下拉；统一口径写入 `docs/cockpit_overview_caliber.md`
 - ✅ 预警监控补齐 + 下钻金额口径（P4.1）：预警中心监控扩至 FPD30/MOB3/MOB12-90+ 金额率与 MOB12-90+ 笔数率（ratio 类一视同仁、笔数门槛抑制）；下钻 Vintage 对金额率指标渲染金额口径（`amount_rates` / `principal_bases`）
-- ✅ 可选 LLM 接入（P0，本轮）：对话填槽（`dialogue_llm.extract_slots_with_llm`）+ 报告「AI 摘要与待验证猜想」；`ANALYST_LLM_PROVIDER` 默认 `none`，未配置时全链路保持确定性
+- ✅ 可选 LLM 接入（P0）：对话填槽（`dialogue_llm.extract_slots_with_llm`）+ 报告「AI 摘要与待验证猜想」；`ANALYST_LLM_PROVIDER` 默认 `none`，未配置时全链路保持确定性
+- ✅ 定额定价扩展（本轮）：新增 `pricing` 指标域（13 指标，L0–L5）+ ABCD 风险分档维度 + 额度/BTI/预授信/盖帽字段 + `fact_limit_price_event` 调额调价事件表；新增 `/api/pricing`、`/api/limit-price-matrix` 与「定额定价」tab；`kind=adjustment` 事件告警（仅提示，不自动调额/调价）；方法论见 `docs/credit_limit_pricing_methodology.md`
 
 **最重要的一句话**：阶段 3/4/5 的底层能力全部是**复用既有组件**（`rag_knowledge` 检索、`call_logger` 风格的 JSONL 审计、`hitl_interceptor` + `session_memory`），cockpit 侧只新增了三个薄桥接模块 `knowledge.py` / `audit.py` / `hitl.py`；**不要重建轮子，也不要新建第二个向量库**。
 
@@ -64,11 +65,11 @@ conda activate risk-agent          # Python 3.12，已装好依赖，无需新�
 
 | 文件 | 职责 | 关键导出 / 说明 |
 |---|---|---|
-| `warehouse.py` | 内存 DuckDB 星型模拟数仓、只读 SQL 守卫 | `CockpitWarehouse`、`build_simulated_warehouse`、`month_add`、`month_range`、`DPD_BANDS`；`DEFAULT_AS_OF="2026-11"`、`DEFAULT_HISTORY_MONTHS=16`、`DEFAULT_PERSON_POOL=12000`、`DEFAULT_SEED=20261103`；`ALLOWED_TABLES` + `_FORBIDDEN_SQL` 白名单式只读保护 |
-| `catalog.py` | 指标目录 / 风险桶 / 维度（单一事实来源） | `Catalog`、`Metric`、`RiskBucket`、`load_catalog`、`DOMAIN_LABELS`；配置来自 `configs/metrics/{operational,risk,variables}.yaml`；`Catalog.baseline_lag_months=6`、`risk_cohort_window=3` |
-| `metrics.py` | 指标快照 / 序列 / 下钻 / vintage / roll-rate 计算 | `metric_series`、`drilldown_series`（每组返回 `weight`）、`operational_*`、`risk_*`、`migration_snapshot`、`recovery_snapshot/series`、`resolve_bucket`、`vintage_snapshot`、`roll_rate_snapshot`；**指标明细「总-分」** `metric_breakdowns`（总量 + 默认 `customer_type`/`channel` 拆解 + `variable_contribution`/`variable_snapshot` 分箱漂移上下文）；常量 `DIMENSION_COLUMNS`、`DIMENSION_VALUE_LABELS`、`DEFAULT_METRIC_BREAKDOWNS`、`SCORE_BANDS`、`DRILLDOWN_DIMENSIONS`、`OPERATIONAL_WEIGHT_KEYS`、`RISK_WEIGHT_KEYS`、`VINTAGE_MIN_BASE=30` |
+| `warehouse.py` | 内存 DuckDB 星型模拟数仓、只读 SQL 守卫（三张事实表，含 `fact_limit_price_event`；定额定价扩展字段 `risk_grade` / `bti` / `bti_cap` / `preapproval_flag` / `limit_cap` / `cap_hit` / `utilization_pre`） | `CockpitWarehouse`、`build_simulated_warehouse`、`month_add`、`month_range`、`DPD_BANDS`；`DEFAULT_AS_OF="2026-11"`、`DEFAULT_HISTORY_MONTHS=16`、`DEFAULT_PERSON_POOL=12000`、`DEFAULT_SEED=20261103`；`ALLOWED_TABLES` + `_FORBIDDEN_SQL` 白名单式只读保护 |
+| `catalog.py` | 指标目录 / 风险桶 / 维度（单一事实来源） | `Catalog`、`Metric`、`RiskBucket`、`load_catalog`、`DOMAIN_LABELS`；配置来自 `configs/metrics/{operational,risk,variables,pricing}.yaml`；`Catalog.baseline_lag_months=6`、`risk_cohort_window=3` |
+| `metrics.py` | 指标快照 / 序列 / 下钻 / vintage / roll-rate 计算 | `metric_series`、`drilldown_series`（每组返回 `weight`）、`operational_*`、`risk_*`、`pricing_metrics/snapshot/series`、`limit_price_matrix`、`adjustment_snapshot`、`migration_snapshot`、`recovery_snapshot/series`、`resolve_bucket`、`vintage_snapshot`、`roll_rate_snapshot`；**指标明细「总-分」** `metric_breakdowns`（总量 + 默认 `customer_type`/`channel` 拆解 + `variable_contribution`/`variable_snapshot` 分箱漂移上下文）；常量 `DIMENSION_COLUMNS`、`DIMENSION_VALUE_LABELS`、`DEFAULT_METRIC_BREAKDOWNS`、`SCORE_BANDS`、`DRILLDOWN_DIMENSIONS`、`OPERATIONAL_WEIGHT_KEYS`、`RISK_WEIGHT_KEYS`、`VINTAGE_MIN_BASE=30` |
 | `detection.py` | 纯函数统计检测（无 IO） | `median_absolute_deviation`、`robust_zscore`、`ewma`/`ewma_last`、`percentile`、`empirical_percentile`、`two_sided_p_value`、`benjamini_hochberg`、`StatEvidence`/`statistical_evidence`、`QualityIssue`/`series_quality`、`blocked_periods`、`worst_severity`、`Z_CAP=10.0` |
-| `alerts.py` | 告警生成（规则 + 统计） | `detect_alerts`、`rolling3_baseline`、`alert_caliber`；最小样本抑制、质量闸门阻断、FDR 仅用于纯统计漂移新增告警 |
+| `alerts.py` | 告警生成（规则 + 统计） | `detect_alerts`、`rolling3_baseline`、`alert_caliber`；最小样本抑制、质量闸门阻断、FDR 仅用于纯统计漂移新增告警；`kind=adjustment` 调额调价事件量/风险回溯告警（仅提示） |
 | `attribution.py` | 纯函数归因 / vintage / roll-rate | `shift_share`（Bennet 对称分解）、`volume_contribution`、`attribute`（按 mode 分发）、`vintage_matrix`、`vintage_summary`、`roll_rate_summary`、`GroupEffect`；`MIX/RATE/VOLUME`、`MIN_COVERAGE=0.90` |
 | `analysis.py` | 三种场景分析 + Markdown 报告渲染 | `run_analysis`（分发）、`run_trend_analysis`、`run_backtest_analysis`、`run_drilldown_analysis`、`metric_sql`、`build_attribution_view`、`summarize_series`、`build_hypotheses`、`build_caveats`、`render_*_markdown`、`inject_llm_summary` / `_llm_evidence`（可选 LLM 摘要）；`SIMULATION_WARNING`、`SUPPORTED_SCENARIOS=("trend","backtest","drilldown")`、`MAX_METRICS=6`、`MIN_BREAKDOWN_SAMPLE=30`、`DRILLDOWN_DIMENSIONS`、`LLM_SUMMARY_HEADING`、`AI_NARRATIVE_MARKER` |
 | `overview.py` | 总览页聚合 | `build_overview` |
@@ -98,7 +99,9 @@ conda activate risk-agent          # Python 3.12，已装好依赖，无需新�
 | GET | `/api/structure` | 客群结构快照 + 四段式漏斗 + 授信/支用（`as_of` / `dimension`（默认 customer_type） / `lookback`（1–12） / `filter_dimension` / `filter_value` / `row` / `col`）；传 `row`+`col` 时附交叉矩阵 `matrix` |
 | GET | `/api/metrics/{code}` | 单指标快照 + 序列 + 口径 |
 | GET | `/api/metrics/{code}/breakdowns` | 指标明细「总-分」（`as_of` / `lookback`（1–12） / `dimensions`（逗号分隔，默认 `customer_type,channel`））：`total` 最新总量 + `breakdowns[].rows[]`（`value`/`base`/`weight`/`label`）+ 稳定性指标 `stability`（分箱贡献加总 = 同口径 PSI/CSI）+ `variables` 漂移上下文；`filters.dimensions` 只回显实际生效的维度（未知维度被忽略）；未知指标 404 |
-| GET | `/api/alerts` | 告警列表（含 `statistics` / `gate` / `quality`） |
+| GET | `/api/pricing` | 定额定价监控（`as_of` / `dimension` / `value` / `lookback`（3–24） / `matrix_lookback`（1–12） / `adjustment_lookback`（1–12））：`metrics`（13 指标）+ `series` + `by_grade` + `matrix`（ABCD×定价分档）+ `adjustments`（调额调价事件） |
+| GET | `/api/limit-price-matrix` | 风险分档 × 定价分档 矩阵（`as_of` / `lookback`（1–12） / `dimension` / `value`）：`counts` / `disburse_counts` / `avg_limit` / `avg_pricing` / `row_summary` |
+| GET | `/api/alerts` | 告警列表（含 `statistics` / `gate` / `quality`；`kind=adjustment` 为调额调价事件告警） |
 | GET | `/api/migration` | 档位迁移矩阵 |
 | GET | `/api/attribution` | 指标 × 维度归因（`metric`（必填） / `as_of` / `current_period` / `breakdown`（默认 channel） / `dimension` / `value`） |
 | GET | `/api/vintage` | cohort×MOB 透视（`bucket`（默认 fpd30） / `as_of` / `max_mob`（默认 12，1–24） / `min_base`（默认 30） / `dimension` / `value`） |
@@ -215,6 +218,20 @@ conda activate risk-agent          # Python 3.12，已装好依赖，无需新�
   export OLLAMA_BASE_URL=http://127.0.0.1:11434/v1/chat/completions  # 可选
   python -m uvicorn analyst_copilot.cockpit.api:app --port 8123
   ```
+
+### 2.11 定额定价扩展（本轮）
+
+**目标**：覆盖现金分期定额（额度）与定价（利率）的准入、授信、定价区分、收益近似与调额调价事件监控；对齐 DCS 卡片中心项目，用于面试演示。
+
+- **数仓（纯增量，独立随机源 `seed + 305419`）**：`warehouse.py` 新增 `risk_grade`（双写 `fact_application` + `fact_repayment`）、`bti`、`bti_cap`、`preapproval_flag`、`limit_cap`、`cap_hit`、`utilization_pre`；新增 `fact_limit_price_event` 并注册进 `ALLOWED_TABLES`（`event_type` / `reason_code` / `before_value` / `after_value` / `delta_pct` / `outcome_bad` / `outcome_draw`）。既有字段与既有指标保持字节级可复现，`test_legacy_generation_unchanged` 锁定 19,969 申请 / 1,607 事件。
+- **ABCD 风险分档**：`composite = 0.5×credit_score + 0.3×income_score − 120×debt_ratio`；A≥447 / B 415–447 / C 381–415 / D<381（模拟客群约 20/30/30/20）。`risk_grade` 同时是全局维度（`DIMENSION_COLUMNS` 与四份 yaml `dimensions` 同步）。
+- **目录与指标**：新增 `configs/metrics/pricing.yaml`（域 `pricing`，13 个指标，`layer` 标记 L0/L1/L2/L4/L5）；`catalog.py` 增加 `METRIC_FILES` / `DOMAIN_LABELS` / `_expand_pricing`。指标：`preapproval_coverage`、`preapproval_pass_rate`、`bti_within_cap_rate`、`avg_limit_granted`、`avg_limit_to_income`、`cap_hit_rate`、`avg_utilization_pre`、`cd_utilization_over_rate`、`avg_pricing_disbursed`、`pricing_spread_da`、`nim_proxy`、`risk_adjusted_return_proxy`、`cd_share`。
+- **计算**：`metrics.py` 新增 `pricing_metrics / pricing_snapshot / pricing_series`、`limit_price_matrix`（ABCD × 定价分档）、`adjustment_snapshot`（L7 事件回溯）；`metric_series` / `drilldown_series` / `metric_breakdowns` 支持 `pricing` 域；`analysis.metric_sql` 增加 pricing 分支；常量 `PRICING_LAYERS` / `PRICING_WEIGHT_KEYS` / `EVENT_TYPE_LABELS` / `EVENT_REASON_LABELS`。
+- **总览 / 结构 / 解释**：`overview.build_overview` 增加 `pricing` 区块与 `series.pricing`；`structure.py` 增加 `risk_grade` 排序与标签；`glossary.py` 增补字段口径卡（`risk_grade` / `bti` / `bti_cap` / `preapproval_flag` / `limit_cap` / `cap_hit` / `utilization_pre` + 事件表字段）。
+- **预警**：`alerts.yaml → business.metrics` 新增 6 个定价指标与 `min_sample`；新增 `adjustment` 配置（事件量偏离 ±50% 且样本 ≥20；风险回溯 `outcome_bad` 占比 ≥4% 且样本 ≥30）。事件告警 `kind=adjustment`（`detector=rule`，`metric_code=adjustment_*`），**仅提示、不自动调额/调价**；统计关闭时不附 `evidence`。
+- **接口 / 前端**：`GET /api/pricing`、`GET /api/limit-price-matrix`；`/api/health` 增 `limit_price_events`；`/api/meta` 增 pricing 域与 `risk_grade` 维度；`/api/metrics/{code}`、`/breakdowns`、`/api/structure` 自动支持。新增「定额定价」tab（KPI、趋势、ABCD 结构、分档×定价矩阵、调额调价事件），指标目录新增「定额定价」分组，预警类型新增「定额定价事件」，结构/下钻维度新增「风险分档」。
+- **文档**：`docs/credit_limit_pricing_methodology.md`（方法论 + DCS 映射）、`rag_knowledge/documents/credit_limit_pricing.md`（RAG 摘要，已 ingest）、`docs/cockpit_overview_caliber.md §11`。
+- **测试**：`analyst_copilot/tests/test_cockpit_pricing.py` 28 项；全量基线 `315 passed, 49 subtests`。
 
 ---
 
@@ -348,7 +365,7 @@ conda activate risk-agent          # Python 3.12，已装好依赖，无需新�
 cd /Users/hankkuang/Code/risk-agent
 conda activate risk-agent
 
-# 1) 全量测试（基线：287 passed, 47 subtests）
+# 1) 全量测试（基线：315 passed, 49 subtests）
 python -m pytest -q
 
 # 2) 前端语法
@@ -363,6 +380,9 @@ curl -s localhost:8123/api/structure?dimension=customer_type&row=new_vs_existing
 curl -s localhost:8123/api/attribution?metric=order_pass_rate&breakdown=channel | head -c 600
 curl -s localhost:8123/api/vintage?bucket=mob3_30&max_mob=6 | head -c 600
 curl -s localhost:8123/api/rollrate?bucket=mob3_30&mob_from=1&mob_to=1 | head -c 600
+curl -s localhost:8123/api/pricing?lookback=6 | head -c 800
+curl -s "localhost:8123/api/pricing?dimension=risk_grade&value=D" | head -c 600
+curl -s localhost:8123/api/limit-price-matrix | head -c 600
 curl -s localhost:8123/api/metrics/order_pass_rate/breakdowns | head -c 600
 curl -s "localhost:8123/api/knowledge/search?q=FPD30 笔数率怎么算&top_k=3" | head -c 600
 curl -s "localhost:8123/api/knowledge/search?q=dpd 字段怎么来的&top_k=3" | head -c 600
@@ -380,6 +400,7 @@ curl -s "localhost:8123/api/audit?limit=5" | head -c 800
 ```
 
 **测试文件分布**：
+- `analyst_copilot/tests/test_cockpit_pricing.py`：**定额定价扩展 28 项（+2 subtests）**——数仓扩展字段/双写/事件表/独立随机流不改变既有生成、pricing 目录与 13 指标、快照/序列/分档/下钻/SQL、风险分档×定价分档矩阵、调额调价事件快照与筛选、总览 pricing 区块与筛选、`/api/health` `/api/meta` `/api/pricing` `/api/limit-price-matrix` `/api/metrics/*` `/api/structure`、`kind=adjustment` 事件告警与开关、口径卡与字段卡。
 - `analyst_copilot/tests/test_cockpit.py`：数仓/指标/告警/分析/API/报告/检测（含 `test_attribution_endpoint`、`test_vintage_and_rollrate_endpoints`、`test_drilldown_matches_alert_caliber` 等）；`ApiTests` 通过 `COCKPIT_REPORT_DIR` + `COCKPIT_AUDIT_PATH` 指向临时目录。
 - `analyst_copilot/tests/test_cockpit_stages.py`：**阶段 3/4/5 专项 38 项**——`KnowledgeBlockTests`（7）、`AuditTests`（6）、`HitlTests`（10）、`StageApiTests`（12：检索端点 / 无关词被闸门过滤 / 文档原文端点 / 文档缺失与路径穿越拒绝 / 分析含 knowledge+hitl+审计 / 显式 run_id / 失败审计 / 复核写审计 / 空答复 400 / 审计 404 / limit 422）、`AnalysisStageTests`（3：报告引用、回测 hitl、下钻 hitl）。`analyst_copilot/tests/test_cockpit_chat.py` 5 项（多轮补槽位并校验 `markdown`/`knowledge`、未知指标不触发引擎、歧义指标返回一键候选、空消息 400、未知字段 422）；`rag_knowledge/tests/test_rag_knowledge.py` 6 项（含「你好」闸门为空、`FPD-30`/`fpd-30+` 命中排序）。
 - `analyst_copilot/tests/test_attribution.py`：16 项归因/vintage/roll-rate **纯函数**单测（含 vintage 金额口径 `amount_rates`/`principal_bases`/`amount_trend` 与缺字段回退 3 项）。
@@ -403,7 +424,10 @@ curl -s "localhost:8123/api/audit?limit=5" | head -c 800
 | **风险指标忽略 `score_band`** | `drilldown_risk_skips_score_band` 已覆盖。 | 前端提示"评分分档仅对运营类指标生效"，保持。 |
 | **小样本处理** | `< min_sample`（告警）或 `< VINTAGE_MIN_BASE=30`（vintage）不进趋势/不告警。 | 不可为了让图"好看"而下调阈值。 |
 | **前端指标勾选数量** | `index.html` 文案写「最多 4 个」，后端 `analysis.MAX_METRICS=6`。 | 存在文案与后端不一致；接入新功能时确认以哪个为准并统一。 |
-| **无 git** | 无版本历史。 | 大改前手动复制备份目标文件。 |
+| **git 已初始化** | 仓库已在 `main` 分支并推送远端；大改前先 `git status` / `git diff`。 | 留档/恢复见 `docs/archive_20261214_recovery.md`。 |
+| **定额定价新增维度需双写** | `risk_grade` 同时存在于 `fact_application` 与 `fact_repayment`，且加入四份 `configs/metrics/*.yaml` 的 `dimensions` 与 `DIMENSION_COLUMNS`。 | 与「维度扩展需双写」同一约束；缺一会被 `test_dimension_columns_are_catalog_dimensions` 或风险筛选打穿。 |
+| **定额定价扩展随机流** | 新字段与 `fact_limit_price_event` 使用 `seed + 305419` 独立随机流，不触碰 `seed` / `seed + 104729`。 | 改动生成逻辑时保持独立流；`test_legacy_generation_unchanged` 锁定既有行数与事件数。 |
+| **事件告警契约** | `kind=adjustment` 告警：`metric_code=adjustment_*`（非目录指标）、`detector=rule`、统计开启时才附 `evidence`；`test_alert_payload_contract` 已允许该 kind。 | 事件告警不提供下钻按钮；若要下钻需先定义对应目录指标。 |
 | **本地哈希嵌入** | `embeddings.py` 为原型级确定性哈希，不是语义模型；`chroma_db` 仍用它落库以保持存储兼容。 | **检索排序已改为 BM25**（`rag_knowledge/relevance.py`），不要再用余弦 `distance` 判断相关性；文档/报告保留原型限制说明，勿宣称生产级语义检索。 |
 | **相关性闸门** | `retrieve_chunks` 在全部 active 片段上用 BM25 打分，`score=0`（无词项重合）的片段被过滤，「你好」返回空并给 `SEARCH_MISS_NOTE`。 | 换语义模型时先重跑命中回归：`FPD-30 首期逾期率` → `demo_metric_dictionary.md`、`fpd-30+` → `cockpit_overview_caliber.md` 分桶口径、`ODR-7 怎么计算` → `demo_metric_dictionary.md`。 |
 | **审计默认路径落在仓库内** | `cockpit_audit.jsonl` 默认写 `analyst_copilot/logs/`，测试若不设 `COCKPIT_AUDIT_PATH` 会污染仓库。 | 新增涉及 `/api/analysis`、`/api/hitl/resolve` 的测试一律 `patch.dict` 设置 `COCKPIT_AUDIT_PATH` + `COCKPIT_REPORT_DIR`。 |
@@ -437,7 +461,9 @@ curl -s "localhost:8123/api/audit?limit=5" | head -c 800
 | HITL 拦截 / 复核 | `analyst_copilot/cockpit/hitl.py`、`analyst_copilot/hitl_interceptor.py`、`analyst_copilot/session_memory.py`、`analyst_copilot/cockpit/api.py`、`analyst_copilot/cockpit/analysis.py` |
 | 前端页面 / 样式 | `dashboard/index.html`（`#tab-audit`、`#analysis-hitl`、`#chat-log`、`#chat-llm`、`#analysis-output`）、`dashboard/app.js`（含 `sendChat`/`renderChatReport`/`appendChatOptions`/`renderLlmBadge`）、`dashboard/styles.css`（`.llm-badge` / `.llm-note`） |
 | 可选 LLM（填槽 / 摘要） | `analyst_copilot/config.py`（`LLMConfig` / `generate_narrative` / `SAFETY_PROMPT`）、`analyst_copilot/cockpit/dialogue_llm.py`、`analyst_copilot/cockpit/dialogue_orchestrator.py`、`analyst_copilot/cockpit/analysis.py`（`inject_llm_summary`）、`analyst_copilot/cockpit/api.py`（`get_llm_config` / `_llm_meta`）、`analyst_copilot/tests/test_cockpit_llm.py` |
-| 指标与阈值配置 | `configs/metrics/operational.yaml`、`risk.yaml`、`variables.yaml`、`configs/alerts.yaml` |
+| 指标与阈值配置 | `configs/metrics/operational.yaml`、`risk.yaml`、`variables.yaml`、`pricing.yaml`、`configs/alerts.yaml` |
+| 定额定价域（字段/事件/矩阵/告警/前端） | `configs/metrics/pricing.yaml`、`analyst_copilot/cockpit/warehouse.py`（新字段 + `fact_limit_price_event`）、`metrics.py`（`pricing_*` / `limit_price_matrix` / `adjustment_snapshot`）、`overview.py`、`alerts.py`（`adjustment` 告警）、`glossary.py`、`api.py`（`/api/pricing`、`/api/limit-price-matrix`）、`dashboard/`（「定额定价」tab）、`analyst_copilot/tests/test_cockpit_pricing.py` |
+| 定额定价方法论（人读 + RAG） | `docs/credit_limit_pricing_methodology.md`、`rag_knowledge/documents/credit_limit_pricing.md`、`docs/cockpit_overview_caliber.md §11` |
 | 总览指标口径说明 | `docs/cockpit_overview_caliber.md` |
 | 知识库文档 | `rag_knowledge/documents/*.md`（改后 `python -m rag_knowledge ingest`） |
 | 归因 / vintage / roll-rate 数学 | `analyst_copilot/cockpit/attribution.py`、`analyst_copilot/cockpit/metrics.py` |
@@ -452,7 +478,7 @@ curl -s "localhost:8123/api/audit?limit=5" | head -c 800
 ## 9. 中断后如何续作（给新 agent 的最短路径）
 
 1. 读本文件 **第 0 节** 了解边界与进度（阶段 1–5 已全部完成）。
-2. 跑 `python -m pytest -q`，确认基线仍为 `287 passed / 47 subtests`；若数字变了，先查清是哪次改动导致。
+2. 跑 `python -m pytest -q`，确认基线仍为 `315 passed / 49 subtests`；若数字变了，先查清是哪次改动导致。
 3. 看 `roadmap.md` 的「模块总表」与「阶段1–5 交付」确认已完成边界。
 4. 需要继续演进时，从 **第 7 节「后续可扩展方向」** 选题；改阶段 3/4/5 相关代码前先读 **2.5 / 2.6 / 2.7** 的不变量与 **第 6 节** 的坑。
 5. 改完按 **第 5 节** 验证，并回写 `roadmap.md` 与本文件基线。

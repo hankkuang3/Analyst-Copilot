@@ -14,6 +14,7 @@ dimensions:
   - tenor
   - pricing_bucket
   - ticket_bucket
+  - risk_grade
 metrics:
   - code: order_apply_cnt
     name: 申请笔数

@@ -22,6 +22,7 @@
 ✅ Cockpit 驾驶舱（`analyst_copilot/cockpit/` + `dashboard/`）：DuckDB 星型模拟数仓 + FastAPI + 原生 JS 前端
 ✅ 总览补强（P0/P1/P2）：金额口径逾期率、放款规模 KPI、vintage 账龄曲线、cohort 成熟度提示
 ✅ 可选 LLM 接入（P0）：对话填槽（白名单 JSON）+ 报告「AI 摘要与待验证猜想」，默认 `none`，全程可降级为确定性输出
+✅ 定额定价扩展：新增 `pricing` 指标域（13 指标，L0–L5）、ABCD 风险分档维度、额度/BTI/预授信/盖帽字段、`fact_limit_price_event` 调额调价事件表；新增「定额定价」tab、`/api/pricing`、`/api/limit-price-matrix` 与 `kind=adjustment` 事件告警（仅提示，不自动调额/调价）
 
 ## 二、驾驶舱功能模块总表（8 模块）
 
@@ -124,6 +125,15 @@
 - **对外可见**：`/api/meta` 增 `llm{provider,model,enabled,narrative,slot_extraction}`；`/api/analysis` 增 `ai_summary` / `llm`；`/api/chat` 增 `slot_source` / `ai_summary` / `llm`（均不含 key）；前端对话卡 `#chat-llm` 徽标、消息 `· LLM 填槽` 角标、分析结果 `.llm-note`。
 - **验收**：新增 `test_cockpit_llm.py` 23 项（stub / `patch.object` 全程不联网）；全量 `287 passed / 47 subtests`；`node --check dashboard/app.js` 通过；冒烟：provider=none → `slot_source=regex` 且报告无 `## AI 摘要`；启用（mock）→ `/api/analysis` 响应与归档文件均含摘要段；交接补 `docs/cockpit_handoff.md §2.10`。
 - **本地 provider 补充（Path B）**：`ollama` 作为正式 provider 接入（OpenAI 兼容端点，默认 `http://127.0.0.1:11434/v1/chat/completions` + `qwen2.5-coder:14b-instruct-q4_K_M`），**免真实密钥**（占位 `ollama`，`OLLAMA_API_KEY` 可覆盖）；前端徽标显示「AI 已启用 · 本地 Ollama」；新增 3 项配置/meta 单测（免密钥默认值、env 覆盖、`/api/meta` 报启用）。
+
+### 定额定价扩展交付（已完成）
+
+- **数仓**：`warehouse.py` 新增 `risk_grade`（双写申请/还款两表）、`bti`、`bti_cap`、`preapproval_flag`、`limit_cap`、`cap_hit`、`utilization_pre`；新增 `fact_limit_price_event`（调额/调价事件 + 原因码 + 幅度 + `outcome_bad` / `outcome_draw`），独立随机流 `seed + 305419`，既有数据/指标保持不变。
+- **目录与指标**：新增 `configs/metrics/pricing.yaml`（域 `pricing`「定额定价」，13 指标，L0/L1/L2/L4/L5）；四份 yaml `dimensions` + `DIMENSION_COLUMNS` 新增 `risk_grade`；`catalog.py` 新增 `_expand_pricing`。
+- **计算与接口**：`metrics.py` 新增 `pricing_metrics/snapshot/series`、`limit_price_matrix`、`adjustment_snapshot`，`metric_series` / `drilldown_series` / `metric_breakdowns` / `metric_sql` 支持 pricing 域；`GET /api/pricing`、`GET /api/limit-price-matrix`；总览增加 `pricing` 区块与 `series.pricing`。
+- **监控告警**：`alerts.yaml` 新增 6 个定价指标 + `min_sample` + `adjustment` 配置；`detect_alerts` 新增 `kind=adjustment` 事件量/风险回溯告警（仅提示，不自动调额/调价）；`glossary.py` 增补字段口径卡；`structure.py` 支持 `risk_grade`。
+- **前端**：新增「定额定价」tab（KPI、趋势、ABCD 结构、风险分档×定价分档矩阵、调额调价事件），指标目录与预警类型同步。
+- **文档 / 验收**：`docs/credit_limit_pricing_methodology.md`、`rag_knowledge/documents/credit_limit_pricing.md`（已 ingest）、`docs/cockpit_overview_caliber.md §11`、`docs/cockpit_handoff.md §2.11`；新增 `test_cockpit_pricing.py` 28 项；全量 `315 passed / 49 subtests`；`node --check dashboard/app.js` 通过。
 
 ## 四、里程碑建议
 

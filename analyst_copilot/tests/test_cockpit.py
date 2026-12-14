@@ -249,7 +249,7 @@ class AlertAndOverviewTests(unittest.TestCase):
         for alert in alerts:
             self.assertLessEqual(required, set(alert))
             self.assertIn(alert["severity"], {"high", "warn"})
-            self.assertIn(alert["kind"], {"business", "variable"})
+            self.assertIn(alert["kind"], {"business", "variable", "adjustment"})
             self.assertGreater(alert["threshold"], 0)
             self.assertIn(alert["current_period"], self.warehouse.months)
         severities = [alert["severity"] for alert in alerts]
@@ -743,6 +743,7 @@ class ApiTests(unittest.TestCase):
             "tenor",
             "pricing_bucket",
             "ticket_bucket",
+            "risk_grade",
         }
         self.assertEqual(set(payload["dimension_values"]), expected_dimensions)
         self.assertIn("new", payload["dimension_values"]["customer_type"])

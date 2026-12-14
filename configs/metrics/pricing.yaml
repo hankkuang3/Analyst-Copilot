@@ -1,0 +1,159 @@
+version: "1.0"
+domain: pricing
+label: 定额定价
+description: >-
+  现金分期定额（额度）与定价（利率）准入、授信、定价区分度与收益近似指标。
+  全部基于虚构模拟数仓（SIM-*），仅做描述性监控与待验证假设，不产出可上线策略。
+dimensions:
+  - product
+  - channel
+  - segment
+  - region
+  - customer_type
+  - new_vs_existing
+  - tenor
+  - pricing_bucket
+  - ticket_bucket
+  - risk_grade
+layers:
+  - code: L0
+    label: 准入覆盖
+  - code: L1
+    label: 额度授信
+  - code: L2
+    label: 定价区分
+  - code: L4
+    label: 收益近似
+  - code: L5
+    label: 结构分布
+metrics:
+  - code: preapproval_coverage
+    name: 预授信覆盖率
+    layer: L0
+    layer_label: 准入覆盖
+    entity: ratio
+    unit: "%"
+    numerator: 预授信标记 preapproval_flag=1 的申请笔数
+    denominator: 申请笔数
+    higher_is_worse: false
+    description: 预授信（双轨准入中的被动授信）申请占全部申请的比例。
+  - code: preapproval_pass_rate
+    name: 预授信通过率
+    layer: L0
+    layer_label: 准入覆盖
+    entity: ratio
+    unit: "%"
+    numerator: 预授信且审批通过的笔数
+    denominator: 预授信申请笔数
+    higher_is_worse: false
+    description: 预授信客户的审批通过率，与主动申请形成双轨准入对照。
+  - code: bti_within_cap_rate
+    name: BTI 在上限内占比
+    layer: L0
+    layer_label: 准入覆盖
+    entity: ratio
+    unit: "%"
+    numerator: BTI ≤ BTI 弹性上限 bti_cap 的申请笔数
+    denominator: 申请笔数
+    higher_is_worse: false
+    description: 负债收入比（BTI = 无担保余额 / 月收入）落在弹性上限内的申请占比。
+  - code: avg_limit_granted
+    name: 笔均授信额度
+    layer: L1
+    layer_label: 额度授信
+    entity: amount
+    unit: 元
+    numerator: 审批通过订单的授信额度合计
+    denominator: 通过笔数
+    higher_is_worse: false
+    description: 审批通过订单的平均授信额度。此处不复用运营域 avg_credit_limit_order 代码。
+  - code: avg_limit_to_income
+    name: 额度收入比
+    layer: L1
+    layer_label: 额度授信
+    entity: ratio
+    unit: "%"
+    numerator: 通过订单授信额度 / 月收入 之和
+    denominator: 通过笔数
+    higher_is_worse: true
+    description: 授信额度相对月收入的倍数，衡量额度充分度与过度授信风险。
+  - code: cap_hit_rate
+    name: 盖帽命中率
+    layer: L1
+    layer_label: 额度授信
+    entity: ratio
+    unit: "%"
+    numerator: 通过且授信额度超过盖帽上限 limit_cap 的订单数
+    denominator: 通过笔数
+    higher_is_worse: true
+    description: 实际授信额度触达分档盖帽上限的订单占比，仅监控、不自动改额。
+  - code: avg_utilization_pre
+    name: 申请前额度使用率
+    layer: L1
+    layer_label: 额度授信
+    entity: ratio
+    unit: "%"
+    numerator: 申请前额度使用率之和（新客记 0）
+    denominator: 申请笔数
+    higher_is_worse: true
+    description: 存量客户在本次申请前的额度使用率均值，用于观察额度饱和度。
+  - code: cd_utilization_over_rate
+    name: C/D 档超额使用率
+    layer: L1
+    layer_label: 额度授信
+    entity: ratio
+    unit: "%"
+    numerator: C/D 档且申请前额度使用率 > 80% 的申请笔数
+    denominator: 申请笔数
+    higher_is_worse: true
+    description: 风险较高分档中出现高额度使用率的申请占比，仅做超限提示。
+  - code: avg_pricing_disbursed
+    name: 放款平均定价
+    layer: L2
+    layer_label: 定价区分
+    entity: ratio
+    unit: "%"
+    numerator: 放款订单定价（APR）之和
+    denominator: 放款笔数
+    higher_is_worse: true
+    description: 实际放款订单的平均年化定价，用于观察定价水平变化。
+  - code: pricing_spread_da
+    name: D-A 风险定价利差
+    layer: L2
+    layer_label: 定价区分
+    entity: ratio
+    unit: "%"
+    numerator: D 档放款平均定价 − A 档放款平均定价
+    denominator: null
+    higher_is_worse: false
+    description: 高风险 D 档与优质 A 档的定价差，衡量风险定价区分度。
+  - code: nim_proxy
+    name: 净息差近似
+    layer: L4
+    layer_label: 收益近似
+    entity: ratio
+    unit: "%"
+    numerator: 放款平均定价 − 资金成本 3.5%
+    denominator: null
+    higher_is_worse: false
+    description: 净息差的近似口径（未扣除运营成本与风险成本）。
+  - code: risk_adjusted_return_proxy
+    name: 风险调整收益近似
+    layer: L4
+    layer_label: 收益近似
+    entity: ratio
+    unit: "%"
+    numerator: 放款定价 − 资金成本 3.5% − 分档预期损失（A 1% / B 2% / C 4.5% / D 8%）
+    denominator: 放款笔数
+    higher_is_worse: false
+    description: 扣除资金成本与分档预期损失后的收益近似，系数为演示参数。
+  - code: cd_share
+    name: C/D 档申请占比
+    layer: L5
+    layer_label: 结构分布
+    entity: ratio
+    unit: "%"
+    numerator: 风险分档为 C/D 的申请笔数
+    denominator: 申请笔数
+    higher_is_worse: true
+    description: 申请客群中高风险 C/D 分档的占比，观察客群结构迁徙。

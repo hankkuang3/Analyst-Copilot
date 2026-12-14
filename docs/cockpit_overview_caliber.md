@@ -3,7 +3,7 @@
 > 用途：统一说明「总览（overview）」页所有指标的**口径、样本与成熟度处理、代码位置**，作为驾驶舱的说明性文档。
 > 数据说明：全部基于**虚构模拟数据（SIM-\*）**，仅供分析师参考、必须人工复核，**不可直接用于真实业务决策**。
 > 配套：`configs/metrics/*.yaml`（机器可读的指标定义）、`docs/cockpit_handoff.md`（工程交接与阶段口径）。
-> 最近更新：2026-11-27
+> 最近更新：2026-12-14（新增 §11 定额定价域：ABCD 风险分档、额度/BTI/盖帽、定价与调整事件）
 
 ---
 
@@ -172,6 +172,10 @@
 | 指标机器可读定义（运营/规模） | `configs/metrics/operational.yaml` |
 | 分桶与三率定义 | `configs/metrics/risk.yaml` |
 | PSI/CSI 定义 | `configs/metrics/variables.yaml` |
+| 定额定价指标定义（L0–L5） | `configs/metrics/pricing.yaml` |
+| 定额定价口径 / 数据生成 / DCS 映射 | `docs/credit_limit_pricing_methodology.md` |
+| 定价域计算 / 矩阵 / 调整事件 | `analyst_copilot/cockpit/metrics.py` → `pricing_*` / `limit_price_matrix` / `adjustment_snapshot` |
+| 定额定价接口 / 前端 | `GET /api/pricing`、`GET /api/limit-price-matrix`、`dashboard/app.js` → `renderPricing*` |
 | 催收样本门槛 | `configs/alerts.yaml` → `recovery.min_bad_debt_amount` |
 | 分桶计算 | `analyst_copilot/cockpit/metrics.py` → `risk_cohort_window` / `risk_snapshot` |
 | Vintage 计算 | `metrics.py vintage_snapshot`、`attribution.py vintage_summary` |
@@ -198,7 +202,7 @@
 
 ### 10.1 结构维度（`DIMENSION_COLUMNS`）
 
-`product` / `channel` / `segment` / `region` / `customer_type` / `new_vs_existing` / `tenor` / `pricing_bucket` / `ticket_bucket`。
+`product` / `channel` / `segment` / `region` / `customer_type` / `new_vs_existing` / `tenor` / `pricing_bucket` / `ticket_bucket` / `risk_grade`（本轮新增，见 §11）。
 
 - **`customer_type` 五档**：`new`（首借）、`in_loan`（在贷）、`settled_0_3`、`settled_3_6`、`settled_6p`。按**申请月之前**的客户状态判定；同月多笔申请统一使用月前快照，避免同月自影响。
 - **件均分桶**：`<5k` / `5-10k` / `10-20k` / `20-50k` / `≥50k`；未放款单列为 `未放款`。
@@ -244,8 +248,30 @@ postloan = base + 40 - 20×dpd_band_ordinal@MOB6 - 30×(1-已还比例) + 噪声
 
 - 还款快照最多生成 12 期（`MAX_REPAYMENT_MOB=12`），期限 24 期的贷款在演示窗口内**右删失**，不做臆造。
 - 新增字段的随机量使用独立随机源（`seed + 104729`），不改变既有主随机序列，保证既有指标与测试稳定。
+- 定额定价扩展字段与 `fact_limit_price_event` 使用第三个独立随机源（`seed + 305419`），同样不改变既有字段与既有指标。
 - 结构/矩阵为单月（或指定 lookback）聚合；空切片返回空行并显式标记 `empty`。
 - 新增预警不改变 HITL 四态语义，也不改变只读 SQL 守卫。
+
+---
+
+## 11. 定额定价域（本轮扩展）
+
+> 完整方法论（数据生成、DCS 映射、局限与待验证假设）见 `docs/credit_limit_pricing_methodology.md`；本节为总览/驾驶舱口径摘要。
+
+- **新增域 `pricing`（定额定价）**：`configs/metrics/pricing.yaml`，13 个指标，分层 L0/L1/L2/L4/L5：
+  - L0 准入：`preapproval_coverage`、`preapproval_pass_rate`、`bti_within_cap_rate`。
+  - L1 额度：`avg_limit_granted`、`avg_limit_to_income`、`cap_hit_rate`、`avg_utilization_pre`、`cd_utilization_over_rate`。
+  - L2 定价：`avg_pricing_disbursed`、`pricing_spread_da`。
+  - L4 收益近似：`nim_proxy`、`risk_adjusted_return_proxy`。
+  - L5 结构：`cd_share`。
+- **新增维度 `risk_grade`**（A/B/C/D）：`composite = 0.5×credit_score + 0.3×income_score − 120×debt_ratio`，`income_score = clip(300 + 90×(ln(income)−8.4), 300, 900)`；阈值 A≥447 / B 415–447 / C 381–415 / D<381（按模拟客群约 20/30/30/20 标定）；同时写入 `fact_application` 与 `fact_repayment`（双写）。
+- **新增字段**：`bti`（无担保余额/月收入）、`bti_cap`（按收入档 8/10/13/16/20）、`preapproval_flag`（老客+无历史拒绝+BTI 在上限内+账龄足够）、`limit_cap = min(收入×分档倍数, 6万)`（A 4.0 / B 3.0 / C 2.0 / D 1.5）、`cap_hit`（通过且 `credit_limit > limit_cap`，仅监控不回写额度）、`utilization_pre`（申请前额度使用率，新客记 0）。
+- **新增事件表 `fact_limit_price_event`**：`limit_up / limit_down / price_up / price_down`，原因码 `utilization_high / score_migration / income_change / risk_migration / competition`，`before_value / after_value / delta_pct`，`outcome_bad`（MOB1~3 逾期≥30）、`outcome_draw`（事件后是否再借）。
+- **新增计算**：`pricing_metrics / pricing_snapshot / pricing_series`、`limit_price_matrix`（风险分档 × 定价分档 的申请数/放款平均定价矩阵 + 行汇总）、`adjustment_snapshot`（L7 事件回溯）；`metric_series` / `drilldown_series` / `metric_breakdowns` / `metric_sql` 均已支持 `pricing` 域。
+- **新增接口**：`GET /api/pricing`（指标快照 + 趋势 + 分档 + 矩阵 + 调额调价事件）、`GET /api/limit-price-matrix`；`/api/health` 增加 `limit_price_events`；`/api/meta` 增加 `pricing` 域与 `risk_grade` 维度值。
+- **预警**：`configs/alerts.yaml → business.metrics` 新增 6 个定价指标（`preapproval_coverage`、`preapproval_pass_rate`、`cap_hit_rate`、`avg_pricing_disbursed`、`pricing_spread_da`、`cd_share`）与对应 `min_sample`；新增 `adjustment` 配置（事件量相对过去 3 月均值偏离 ≥ ±50% 且当月样本 ≥ 20；风险回溯 `outcome_bad` 占比 ≥ 4% 且样本 ≥ 30）。事件告警 `kind=adjustment`，文案固定含「仅提示、不自动调额/调价」，不展示下钻按钮。
+- **前端**：新增「定额定价」tab（13 张 KPI、趋势、ABCD 风险分档结构、风险分档×定价分档矩阵、调额/调价事件）；指标目录新增「定额定价」分组；预警类型筛选新增「定额定价事件」；结构维度下拉/下钻维度新增「风险分档」。
+- **边界**：`cap_hit` 仅做监控；收益指标为演示近似（资金成本 3.5%、分档 EL A 1%/B 2%/C 4.5%/D 8%）；所有输出必须人工复核，不得直接用于上调/下调额度或利率。
 
 ---
 

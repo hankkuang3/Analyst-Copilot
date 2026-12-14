@@ -7,10 +7,15 @@ from typing import Any
 from analyst_copilot.cockpit.alerts import detect_alerts
 from analyst_copilot.cockpit.catalog import Catalog
 from analyst_copilot.cockpit.metrics import (
+    PRICING_LAYERS,
     STRUCTURE_DIMENSIONS,
+    adjustment_snapshot,
+    limit_price_matrix,
     migration_snapshot,
     operational_series,
     operational_snapshot,
+    pricing_series,
+    pricing_snapshot,
     recovery_series,
     recovery_snapshot,
     risk_series,
@@ -107,6 +112,24 @@ def build_overview(
         value=value,
     )
 
+    pricing = pricing_snapshot(warehouse, as_of, dimension, value)
+    pricing["layers"] = [dict(layer) for layer in PRICING_LAYERS]
+    pricing["matrix"] = limit_price_matrix(
+        warehouse,
+        as_of,
+        lookback=3,
+        filter_dimension=dimension,
+        filter_value=value,
+    )
+    pricing["adjustments"] = adjustment_snapshot(
+        warehouse,
+        as_of,
+        lookback=max(3, min(lookback, 12)),
+        filter_dimension=dimension,
+        filter_value=value,
+    )
+    pricing_rows = pricing_series(warehouse, start, as_of, dimension, value)
+
     return {
         "as_of": as_of,
         "window": {"start": start, "end": as_of},
@@ -114,6 +137,7 @@ def build_overview(
         "operational": operational,
         "risk": risk,
         "variables": variables,
+        "pricing": pricing,
         "recovery": recovery,
         "migration": migration,
         "vintage": vintage,
@@ -126,5 +150,6 @@ def build_overview(
             "risk": risk_rows,
             "variables": variable_rows,
             "recovery": recovery_rows,
+            "pricing": pricing_rows,
         },
     }

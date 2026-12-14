@@ -24,6 +24,13 @@ business:
     - risk_mob12_90_order_rate
     - risk_mob12_90_amount_rate
     - recovery_rate
+    # 定额定价域（仅描述性监控，不自动调额/调价）
+    - preapproval_coverage
+    - preapproval_pass_rate
+    - cap_hit_rate
+    - avg_pricing_disbursed
+    - pricing_spread_da
+    - cd_share
   # 最小样本闸门：分母/样本低于该值时抑制该期告警，避免小样本噪声。
   min_sample:
     default: 100
@@ -41,6 +48,12 @@ business:
       risk_mob12_90_order_rate: 50
       risk_mob12_90_amount_rate: 50
       recovery_rate: 100000
+      preapproval_coverage: 200
+      preapproval_pass_rate: 50
+      cap_hit_rate: 50
+      avg_pricing_disbursed: 50
+      pricing_spread_da: 50
+      cd_share: 200
   # 统计漂移检测：稳健 z-score / EWMA / 滚动分位 + BH-FDR 多重比较校正。
   statistics:
     enabled: true
@@ -66,3 +79,12 @@ ranking:
   auc_drop_threshold: 0.05
 recovery:
   min_bad_debt_amount: 100000
+# 定额定价调整事件监控：仅提示，不自动调额/调价、不产出可上线策略。
+adjustment:
+  enabled: true
+  lookback_months: 6
+  baseline_months: 3
+  relative_change_threshold: 0.5
+  min_sample: 20
+  outcome_bad_threshold: 0.04
+  outcome_min_sample: 30

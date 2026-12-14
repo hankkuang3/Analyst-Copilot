@@ -14,6 +14,7 @@ dimensions:
   - tenor
   - pricing_bucket
   - ticket_bucket
+  - risk_grade
 cohort_window: 3
 buckets:
   - code: fpd0

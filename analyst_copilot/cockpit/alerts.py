@@ -15,7 +15,11 @@ from analyst_copilot.cockpit.detection import (
     worst_severity,
 )
 from analyst_copilot.cockpit.metrics import (
+    EVENT_TYPE_LABELS,
+    PRICING_WEIGHT_KEYS,
+    adjustment_snapshot,
     operational_series,
+    pricing_series,
     recovery_series,
     resolve_bucket,
     risk_series,
@@ -69,6 +73,17 @@ def _series_points(
     if metric.domain == "operational":
         rows = operational_series(warehouse, start, as_of, dimension, value)
         return [(row["period"], row.get(code), _sample_for(code, row)) for row in rows]
+    if metric.domain == "pricing":
+        rows = pricing_series(warehouse, start, as_of, dimension, value)
+        weight_key = PRICING_WEIGHT_KEYS.get(code)
+        return [
+            (
+                row["period"],
+                row.get(code),
+                row.get(weight_key) if weight_key else None,
+            )
+            for row in rows
+        ]
     if code == "recovery_rate":
         rows = recovery_series(warehouse, start, as_of, dimension, value)
         return [(row["period"], row["rate"], _sample_for(code, row)) for row in rows]
@@ -635,6 +650,149 @@ def detect_alerts(
                 )
 
 
+
+    # ---- 定额定价调整事件监控（仅展示与提示，不自动调额/调价） ----------
+    adjustment_config = config.get("adjustment", {}) or {}
+    if adjustment_config.get("enabled", True):
+        adj_lookback = max(2, int(adjustment_config.get("lookback_months", 6)))
+        adj_baseline = max(1, int(adjustment_config.get("baseline_months", 3)))
+        adj_threshold = float(adjustment_config.get("relative_change_threshold", 0.5))
+        adj_min_sample = float(adjustment_config.get("min_sample", 20))
+        adj_bad_threshold = float(adjustment_config.get("outcome_bad_threshold", 0.04))
+        adj_bad_min_sample = float(adjustment_config.get("outcome_min_sample", 30))
+        adjustment = adjustment_snapshot(
+            warehouse,
+            as_of,
+            lookback=adj_lookback + adj_baseline,
+            filter_dimension=dimension,
+            filter_value=value,
+        )
+        scan_periods = [
+            month_add(as_of, -offset) for offset in range(adj_lookback - 1, -1, -1)
+        ]
+        by_type_series: dict[str, dict[str, dict[str, Any]]] = {}
+        for row in adjustment["series"]:
+            by_type_series.setdefault(str(row["event_type"]), {})[
+                str(row["period"])
+            ] = row
+        for event_type, label in EVENT_TYPE_LABELS.items():
+            points = by_type_series.get(event_type, {})
+            for period in scan_periods:
+                current_cnt = float(points.get(period, {}).get("event_cnt", 0))
+                baseline_periods = [
+                    month_add(period, -offset)
+                    for offset in range(1, adj_baseline + 1)
+                ]
+                baseline_values = [
+                    float(points[item]["event_cnt"])
+                    for item in baseline_periods
+                    if item in points
+                ]
+                if len(baseline_values) < adj_baseline:
+                    continue
+                previous = sum(baseline_values) / len(baseline_values)
+                if previous <= 0:
+                    continue
+                change = (current_cnt - previous) / previous
+                if abs(change) < adj_threshold or current_cnt < adj_min_sample:
+                    continue
+                severity = "high" if abs(change) >= adj_threshold * 1.5 else "warn"
+                alert = {
+                    "kind": "adjustment",
+                    "detector": "rule",
+                    "code": f"adjustment_{event_type}_{period}",
+                    "metric_code": f"adjustment_{event_type}",
+                    "metric_name": f"调额调价事件 · {label}",
+                    "domain": "pricing",
+                    "severity": severity,
+                    "severity_label": SEVERITY_LABELS[severity],
+                    "period": period,
+                    "previous_period": f"{baseline_periods[-1]}~{baseline_periods[0]} 均值",
+                    "current_period": period,
+                    "previous": previous,
+                    "current": current_cnt,
+                    "change": change,
+                    "threshold": adj_threshold,
+                    "sample": current_cnt,
+                    "unit": "笔",
+                    "message": (
+                        f"定额定价事件：{label}事件量 {previous:.0f} → {current_cnt:.0f}"
+                        f"（{change * 100:+.0f}%），阈值 ±{adj_threshold * 100:.0f}%，"
+                        "仅提示、不自动调额/调价。"
+                    ),
+                }
+                if stats_config["enabled"]:
+                    variance = (
+                        sum((item - previous) ** 2 for item in baseline_values)
+                        / len(baseline_values)
+                        if len(baseline_values) > 1
+                        else 0.0
+                    )
+                    zscore = (current_cnt - previous) / (variance ** 0.5 or 1.0)
+                    alert["evidence"] = {
+                        "zscore": round(zscore, 3),
+                        "method": "adjustment_baseline_z",
+                    }
+                alerts.append(alert)
+        bad_by_period: dict[str, dict[str, float]] = {}
+        for row in adjustment["series"]:
+            item = bad_by_period.setdefault(
+                str(row["period"]), {"cnt": 0.0, "bad": 0.0}
+            )
+            item["cnt"] += float(row["event_cnt"])
+            item["bad"] += float(row["event_cnt"]) * float(row["outcome_bad_rate"])
+        for period in scan_periods:
+            window_periods = [
+                month_add(period, -offset) for offset in range(0, adj_baseline)
+            ]
+            recent_cnt = sum(
+                bad_by_period.get(item, {}).get("cnt", 0.0)
+                for item in window_periods
+            )
+            if recent_cnt < adj_bad_min_sample:
+                continue
+            bad_rate = (
+                sum(
+                    bad_by_period.get(item, {}).get("bad", 0.0)
+                    for item in window_periods
+                )
+                / recent_cnt
+            )
+            if bad_rate < adj_bad_threshold:
+                continue
+            severity = "high" if bad_rate >= adj_bad_threshold * 1.5 else "warn"
+            alert = {
+                "kind": "adjustment",
+                "detector": "rule",
+                "code": f"adjustment_outcome_{period}",
+                "metric_code": "adjustment_outcome",
+                "metric_name": "调额调价事件 · 风险回溯",
+                "domain": "pricing",
+                "severity": severity,
+                "severity_label": SEVERITY_LABELS[severity],
+                "period": period,
+                "previous_period": f"阈值 {adj_bad_threshold * 100:.1f}%",
+                "current_period": period,
+                "previous": adj_bad_threshold,
+                "current": bad_rate,
+                "change": bad_rate - adj_bad_threshold,
+                "threshold": adj_bad_threshold,
+                "sample": recent_cnt,
+                "unit": "%",
+                "message": (
+                    f"调额调价事件风险回溯：截至 {period} 近 {adj_baseline} 个月事件样本 "
+                    f"{recent_cnt:.0f} 笔，MOB1~3 逾期≥30 天占比 {bad_rate * 100:.2f}%"
+                    f"（阈值 {adj_bad_threshold * 100:.1f}%），仅提示。"
+                ),
+            }
+            if stats_config["enabled"]:
+                alert["evidence"] = {
+                    "zscore": round(
+                        (bad_rate - adj_bad_threshold) / adj_bad_threshold, 3
+                    ),
+                    "method": "threshold_ratio",
+                }
+            alerts.append(alert)
 
     order = {"high": 0, "warn": 1, "info": 2}
     alerts.sort(key=lambda item: item["current_period"], reverse=True)

@@ -5,6 +5,7 @@
   const state = {
     meta: null,
     overview: null,
+    pricing: null,
     tab: "overview",
     metricCode: null,
     reportId: null,
@@ -688,6 +689,8 @@
     if (alert.kind === "variable") return "变量稳定性";
     if (alert.kind === "rank_inversion") return "排序倒挂";
     if (alert.kind === "model_drift") return "模型漂移";
+    if (alert.kind === "adjustment") return "定额定价事件";
+    if (alert.domain === "pricing") return "定额定价";
     if (alert.detector === "stat") return "统计信号";
     if (alert.detector === "rule+stat") return "规则+统计";
     return "业务指标";
@@ -914,7 +917,7 @@
           <span class="pill info">${alertKindLabel(alert)}</span>
           <span class="title">${escapeHtml(alert.metric_name)}</span>
           <span class="muted small">${escapeHtml(alert.period)}</span>
-          ${alert.kind === "business"
+          ${alert.kind === "business" && alert.metric_code
             ? `<button type="button" class="ghost small drill-btn" data-drill="${escapeHtml(alert.code)}">下钻分析 →</button>`
             : ""}
         </div>
@@ -941,6 +944,7 @@
       { domain: "operational", label: meta.domain_labels.operational },
       { domain: "risk", label: meta.domain_labels.risk },
       { domain: "variables", label: meta.domain_labels.variables },
+      { domain: "pricing", label: meta.domain_labels.pricing },
     ];
     $("#metric-list").innerHTML = groups.map((group) => {
       const metrics = meta.metrics.filter(
@@ -1832,6 +1836,202 @@
   }
 
 
+  /* ---------- 定额定价 (pricing) ---------- */
+
+  const RISK_GRADE_LABELS = {
+    A: "A档（优）",
+    B: "B档（良）",
+    C: "C档（关注）",
+    D: "D档（高风险）",
+  };
+
+  function fmtPercentSigned(value) {
+    if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+    const number = Number(value) * 100;
+    return `${number > 0 ? "+" : ""}${number.toFixed(1)}%`;
+  }
+
+  function pricingMetricFormat(metric, value) {
+    if (value === null || value === undefined) return "—";
+    return metricFormatter(metric)(value);
+  }
+
+  function renderPricingTrend() {
+    const data = state.pricing;
+    const meta = state.meta;
+    if (!data || !meta) return;
+    const select = $("#pricing-trend-metric");
+    const code = select.value || "avg_pricing_disbursed";
+    const metric = (meta.metrics || []).find((item) => item.code === code);
+    if (!metric) return;
+    const points = (data.series || []).map((row) => ({ period: row.period, value: row[code] }));
+    renderLineChart($("#pricing-trend"), [{ name: metric.name, points }], {
+      format: metricFormatter(metric),
+      zeroFloor: true,
+    });
+  }
+
+  function renderPricingGrades() {
+    const data = state.pricing;
+    if (!data) return;
+    const rows = data.by_grade || [];
+    $("#pricing-grade-hint").textContent = `${data.period} · 按 ABCD 风险分档`;
+    const body = rows.map((row) => {
+      const applyCnt = Number(row.order_apply_cnt) || 0;
+      const passRate = applyCnt ? (Number(row.pass_cnt) || 0) / applyCnt : null;
+      return `
+        <tr>
+          <td>${escapeHtml(RISK_GRADE_LABELS[row.group] || row.group)}</td>
+          <td>${fmtNumber(applyCnt)}</td>
+          <td>${fmtRate(passRate)}</td>
+          <td>${fmtMoney(row.avg_limit_granted)}</td>
+          <td>${fmtRate(row.avg_pricing_disbursed)}</td>
+          <td>${fmtRate(row.cap_hit_rate)}</td>
+          <td>${fmtRate(row.preapproval_coverage)}</td>
+        </tr>`;
+    }).join("");
+    $("#pricing-grade-table").innerHTML = `
+      <table>
+        <thead><tr><th>风险分档</th><th>申请</th><th>通过率</th><th>笔均授信</th><th>放款定价</th><th>盖帽命中率</th><th>预授信覆盖</th></tr></thead>
+        <tbody>${body || '<tr><td colspan="7">当前筛选条件下无数据</td></tr>'}</tbody>
+      </table>`;
+  }
+
+  function renderPricingMatrix() {
+    const data = state.pricing;
+    const host = $("#pricing-matrix");
+    if (!data || !host) return;
+    const matrix = data.matrix;
+    $("#pricing-matrix-hint").textContent = matrix
+      ? `窗口 ${matrix.window.start}~${matrix.window.end} · 单元格 = 申请数 / 放款平均定价`
+      : "";
+    if (!matrix || matrix.empty) {
+      host.innerHTML = '<div class="empty">当前筛选条件下无矩阵数据</div>';
+      return;
+    }
+    const header = `<tr><th>风险分档</th>${matrix.col_labels
+      .map((label) => `<th>${escapeHtml(label)}</th>`)
+      .join("")}</tr>`;
+    const body = matrix.rows
+      .map((row, rowIndex) => {
+        const cells = matrix.cols
+          .map((_col, colIndex) => {
+            const count = matrix.counts[rowIndex][colIndex];
+            const price = matrix.avg_pricing[rowIndex][colIndex];
+            return `<td><div>${fmtNumber(count)}</div><div class="small muted">${count ? fmtRate(price) : "—"}</div></td>`;
+          })
+          .join("");
+        return `<tr><th>${escapeHtml(matrix.row_labels[rowIndex] || row)}</th>${cells}</tr>`;
+      })
+      .join("");
+    host.innerHTML = `<table><thead>${header}</thead><tbody>${body}</tbody></table>`;
+  }
+
+  function renderPricingAdjustments() {
+    const data = state.pricing;
+    if (!data) return;
+    const adjustments = data.adjustments || {};
+    const byType = adjustments.by_type || [];
+    $("#pricing-adjust-hint").textContent =
+      `窗口 ${adjustments.window ? `${adjustments.window.start}~${adjustments.window.end}` : ""} · 共 ${fmtNumber(adjustments.total_events)} 条`;
+    const typeBody = byType
+      .map(
+        (row) => `
+      <tr>
+        <td>${escapeHtml(row.group_label || row.group)}</td>
+        <td>${fmtNumber(row.event_cnt)}</td>
+        <td>${fmtPercentSigned(row.avg_delta_pct)}</td>
+        <td>${fmtRate(row.outcome_bad_rate)}</td>
+        <td>${fmtRate(row.outcome_draw_rate)}</td>
+      </tr>`,
+      )
+      .join("");
+    $("#pricing-adjust-table").innerHTML = `
+      <table>
+        <thead><tr><th>事件类型</th><th>事件数</th><th>平均幅度</th><th>风险回溯率</th><th>再借率</th></tr></thead>
+        <tbody>${typeBody || '<tr><td colspan="5">窗口内无调整事件</td></tr>'}</tbody>
+      </table>`;
+    const recent = (adjustments.recent || [])
+      .slice(0, 8)
+      .map((row) => {
+        const isLimit = row.event_type === "limit_up" || row.event_type === "limit_down";
+        const fmtValue = (value) => (isLimit ? fmtMoney(value) : fmtRate(value));
+        return `
+        <tr>
+          <td>${escapeHtml(row.event_month)}</td>
+          <td>${escapeHtml(row.event_type_label)}</td>
+          <td>${escapeHtml(row.reason_label)}</td>
+          <td>${escapeHtml(RISK_GRADE_LABELS[row.risk_grade] || row.risk_grade)}</td>
+          <td>${fmtValue(row.before_value)} → ${fmtValue(row.after_value)}</td>
+          <td>${fmtPercentSigned(row.delta_pct)}</td>
+          <td>${row.outcome_bad ? pill("逾期", "warn") : "—"}</td>
+        </tr>`;
+      })
+      .join("");
+    $("#pricing-adjust-recent").innerHTML = recent
+      ? `<table><thead><tr><th>事件月</th><th>类型</th><th>原因</th><th>分档</th><th>调整</th><th>幅度</th><th>回溯</th></tr></thead><tbody>${recent}</tbody></table>`
+      : "";
+  }
+
+  function renderPricing() {
+    const data = state.pricing;
+    const meta = state.meta;
+    if (!data || !meta) return;
+    const pricingMetrics = (meta.metrics || []).filter((metric) => metric.domain === "pricing");
+    $("#pricing-hint").textContent = `观察月 ${data.period} · 窗口 ${data.window.start}~${data.window.end}`;
+    $("#pricing-kpis").innerHTML = pricingMetrics
+      .map((metric) => {
+        const isRate = metric.unit === "%";
+        const points = (data.series || []).map((row) => ({ period: row.period, value: row[metric.code] }));
+        const summary = isRate ? seriesLastTwo(points, "value") : seriesRelChange(points, "value");
+        const value = data.metrics[metric.code];
+        return kpiCard(
+          metric.name,
+          pricingMetricFormat(metric, value),
+          summary.change,
+          isRate,
+          metric.higher_is_worse,
+          `${metric.layer_label || ""}${summary.period ? ` · ${summary.period}` : ""}`,
+        );
+      })
+      .join("");
+    const select = $("#pricing-trend-metric");
+    if (!select.options.length) {
+      pricingMetrics.forEach((metric) => {
+        const option = document.createElement("option");
+        option.value = metric.code;
+        option.textContent = metric.name;
+        select.appendChild(option);
+      });
+      if (pricingMetrics.some((metric) => metric.code === "avg_pricing_disbursed")) {
+        select.value = "avg_pricing_disbursed";
+      }
+    }
+    renderPricingTrend();
+    renderPricingGrades();
+    renderPricingMatrix();
+    renderPricingAdjustments();
+  }
+
+  async function loadPricing() {
+    const params = new URLSearchParams({
+      as_of: state.asOf(),
+      lookback: state.lookback(),
+      adjustment_lookback: 6,
+    });
+    const filter = state.filter();
+    if (filter) {
+      params.set("dimension", filter.dimension);
+      params.set("value", filter.value);
+    }
+    try {
+      state.pricing = await api(`/api/pricing?${params.toString()}`);
+      renderPricing();
+    } catch (error) {
+      toast(`定额定价加载失败：${error.message}`);
+    }
+  }
+
   /* ---------- bootstrap ---------- */
 
   state.asOf = () => $("#as-of").value || (state.meta ? state.meta.as_of : null);
@@ -1902,6 +2102,7 @@
       "tenor",
       "ticket_bucket",
       "pricing_bucket",
+      "risk_grade",
       "channel",
     ];
     const structureOptions = structureDimensions
@@ -1948,6 +2149,7 @@
       renderModelMonitor();
       renderInversion();
       await loadStructure();
+      await loadPricing();
       renderAlerts();
       if (state.metricCode) await loadMetricDetail(state.metricCode);
     } catch (error) {
@@ -1963,6 +2165,7 @@
         setTab(button.dataset.tab);
         if (button.dataset.tab === "reports") loadReports();
         if (button.dataset.tab === "audit") loadAudit();
+        if (button.dataset.tab === "pricing") loadPricing();
       });
     });
     $("#refresh").addEventListener("click", () => refreshAll());
@@ -1975,6 +2178,7 @@
     $("#dimension-value").addEventListener("change", () => refreshAll());
     $("#trend-metric").addEventListener("change", renderTrendChart);
     $("#vintage-metric").addEventListener("change", renderVintage);
+    $("#pricing-trend-metric").addEventListener("change", renderPricingTrend);
     $("#alert-severity").addEventListener("change", renderAlerts);
     $("#alert-kind").addEventListener("change", renderAlerts);
     $("#structure-dimension").addEventListener("change", loadStructure);

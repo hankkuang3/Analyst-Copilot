@@ -5,8 +5,9 @@ The warehouse is generated in memory from a fixed seed. All identifiers use the
 
 Schema
 ------
-``dim_person`` / ``dim_product`` / ``dim_channel`` / ``dim_date`` plus two
-facts: ``fact_application`` (申请-审批-放款) and ``fact_repayment`` (按月账龄快照).
+``dim_person`` / ``dim_product`` / ``dim_channel`` / ``dim_date`` plus three
+facts: ``fact_application`` (申请-审批-放款), ``fact_repayment`` (按月账龄快照)
+and ``fact_limit_price_event`` (定额/定价调整事件，仅虚构模拟).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ ALLOWED_TABLES = {
     "dim_date",
     "fact_application",
     "fact_repayment",
+    "fact_limit_price_event",
 }
 
 _FORBIDDEN_SQL = re.compile(
@@ -108,6 +110,41 @@ PRICING_BUCKETS = (
     ("18-24%", 0.18, 0.24),
     ("≥24%", 0.24, float("inf")),
 )
+
+#: ABCD 风险分档（定额/定价域）。
+#: composite = 0.5*credit_score + 0.3*income_score - 120*debt_ratio；
+#: 阈值按模拟客群 ~20/30/30/20 标定（A>=447 / B 415-447 / C 381-415 / D<381）。
+RISK_GRADES = ("A", "B", "C", "D")
+RISK_GRADE_LABELS = {
+    "A": "A档（优）",
+    "B": "B档（良）",
+    "C": "C档（关注）",
+    "D": "D档（高风险）",
+}
+GRADE_A_THRESHOLD = 447.0
+GRADE_B_THRESHOLD = 415.0
+GRADE_C_THRESHOLD = 381.0
+#: 额度盖帽 = min(月收入 * 分档倍数, 6 万)；档位越差盖帽越紧。
+GRADE_LIMIT_MULTIPLE = {"A": 4.0, "B": 3.0, "C": 2.0, "D": 1.5}
+LIMIT_CAP_CEILING = 60_000.0
+#: BTI 弹性上限（按收入档）：收入越高容忍度越高。
+BTI_CAP_BANDS = (
+    (6_000.0, 8.0),
+    (10_000.0, 10.0),
+    (18_000.0, 13.0),
+    (30_000.0, 16.0),
+)
+BTI_CAP_DEFAULT = 20.0
+#: 定额/定价调整事件（fact_limit_price_event）模拟参数。
+LIMIT_PRICE_EVENT_TYPES = ("limit_up", "limit_down", "price_up", "price_down")
+EVENT_REASON_CODES = (
+    "utilization_high",
+    "score_migration",
+    "income_change",
+    "risk_migration",
+    "competition",
+)
+EVENT_SAMPLE_RATE = 0.18
 
 
 
@@ -273,6 +310,9 @@ def build_simulated_warehouse(
     #: application / repayment draws (and therefore existing metrics) stay
     #: byte-for-byte reproducible.
     rng_extra = np.random.default_rng(seed + 104_729)
+    #: Third, fully independent stream for the 定额定价 extension fields and the
+    #: adjustment-event table so neither ``rng`` nor ``rng_extra`` shifts.
+    rng_pricing = np.random.default_rng(seed + 305_419)
     months = month_range(as_of, history_months)
 
     # ---- dimension: person -------------------------------------------------
@@ -287,6 +327,13 @@ def build_simulated_warehouse(
         list(OCCUPATIONS), person_pool, p=[0.42, 0.20, 0.16, 0.10, 0.12]
     )
     person_ids = np.array([f"SIM-P{index + 1:05d}" for index in range(person_pool)])
+    #: 定额/定价扩展：客户级负债收入比（BTI）与申请前额度使用率。
+    person_bti = np.round(
+        np.clip(rng_pricing.lognormal(1.5, 0.75, person_pool), 0.2, 30.0), 2
+    )
+    person_utilization = np.round(
+        np.clip(rng_pricing.beta(2.0, 2.5, person_pool), 0.0, 1.0), 4
+    )
 
     dim_person = pd.DataFrame(
         {
@@ -299,6 +346,8 @@ def build_simulated_warehouse(
             "base_score": base_score,
             "consumption": consumption,
             "occupation": occupation,
+            "bti": person_bti,
+            "utilization_pre": person_utilization,
         }
     )
 
@@ -473,6 +522,46 @@ def build_simulated_warehouse(
             300,
             900,
         )
+
+        # ---- 定额/定价扩展字段（独立 RNG 流，不改动既有字段） --------------
+        income_app = income[person_index]
+        grade_composite = (
+            0.5 * credit_score + 0.3 * income_score - 120.0 * debt_ratio[person_index]
+        )
+        risk_grade = np.select(
+            [
+                grade_composite >= GRADE_A_THRESHOLD,
+                grade_composite >= GRADE_B_THRESHOLD,
+                grade_composite >= GRADE_C_THRESHOLD,
+            ],
+            ["A", "B", "C"],
+            default="D",
+        )
+        bti = person_bti[person_index]
+        bti_cap = np.select(
+            [income_app < threshold for threshold, _cap in BTI_CAP_BANDS],
+            [cap for _threshold, cap in BTI_CAP_BANDS],
+            default=BTI_CAP_DEFAULT,
+        )
+        preapproval_flag = (
+            (new_vs_existing == "existing")
+            & (history_reject == 0)
+            & (bti <= bti_cap)
+            & (customer_type != "settled_0_3")
+        ).astype(int)
+        grade_multiple = np.select(
+            [risk_grade == "A", risk_grade == "B", risk_grade == "C"],
+            [GRADE_LIMIT_MULTIPLE["A"], GRADE_LIMIT_MULTIPLE["B"], GRADE_LIMIT_MULTIPLE["C"]],
+            default=GRADE_LIMIT_MULTIPLE["D"],
+        )
+        limit_cap = (
+            np.round(np.minimum(income_app * grade_multiple, LIMIT_CAP_CEILING) / 100.0)
+            * 100.0
+        )
+        cap_hit = (approved & (credit_limit > limit_cap)).astype(int)
+        utilization_pre = np.round(
+            np.where(new_vs_existing == "existing", person_utilization[person_index], 0.0), 4
+        )
         customer_type_list = customer_type.tolist()
         pricing_bucket_list = [pricing_bucket(float(value)) for value in pricing]
         ticket_bucket_list = [
@@ -525,6 +614,13 @@ def build_simulated_warehouse(
                     "credit_score": np.round(credit_score, 2),
                     "limit_score": np.round(limit_score, 2),
                     "pricing_score": np.round(pricing_score, 2),
+                    "risk_grade": risk_grade,
+                    "bti": bti,
+                    "bti_cap": bti_cap,
+                    "preapproval_flag": preapproval_flag,
+                    "limit_cap": limit_cap,
+                    "cap_hit": cap_hit,
+                    "utilization_pre": utilization_pre,
                     "disburse_month": np.where(disbursed, month, ""),
                 }
             )
@@ -618,6 +714,7 @@ def build_simulated_warehouse(
                     "region": disbursed_df["region"].to_numpy(),
                     "customer_type": disbursed_df["customer_type"].to_numpy(),
                     "new_vs_existing": disbursed_df["new_vs_existing"].to_numpy(),
+                    "risk_grade": disbursed_df["risk_grade"].to_numpy(),
                     "term": loan_term,
                     "pricing": disbursed_df["pricing"].to_numpy(),
                     "pricing_bucket": disbursed_df["pricing_bucket"].to_numpy(),
@@ -686,6 +783,100 @@ def build_simulated_warehouse(
 
 
 
+    # ---- fact: 定额/定价调整事件（L7 回溯用，独立 RNG 流） -----------------
+    # 从放款样本抽取约 18% 构造一次提额/降额/调价事件；事件月 = 放款月 + 1，
+    # 仅保留落在观察窗口内的事件。outcome_bad 取该笔贷款 MOB1~3 是否曾 dpd>=30，
+    # outcome_draw 取事件月之后该客户是否还有新的放款（再借/转化代理）。
+    event_pick = rng_pricing.random(len(disbursed_df)) < EVENT_SAMPLE_RATE
+    event_sample = disbursed_df.loc[event_pick].reset_index(drop=True)
+    event_months_all = [
+        month_add(str(month), 1) for month in event_sample["disburse_month"].to_numpy()
+    ]
+    event_keep = [
+        bool(month) and months[0] <= month <= as_of for month in event_months_all
+    ]
+    event_sample = event_sample.loc[event_keep].reset_index(drop=True)
+    event_month = [month for month, keep in zip(event_months_all, event_keep) if keep]
+    event_count = len(event_sample)
+
+    event_grades = event_sample["risk_grade"].astype(str).to_numpy()
+    high_grade = np.isin(event_grades, ["A", "B"])
+    event_draw = rng_pricing.random(event_count)
+    event_types = np.empty(event_count, dtype=object)
+    event_types[high_grade & (event_draw < 0.45)] = "limit_up"
+    event_types[high_grade & (event_draw >= 0.45) & (event_draw < 0.70)] = "price_down"
+    event_types[high_grade & (event_draw >= 0.70) & (event_draw < 0.85)] = "limit_down"
+    event_types[high_grade & (event_draw >= 0.85)] = "price_up"
+    event_types[~high_grade & (event_draw < 0.35)] = "limit_down"
+    event_types[~high_grade & (event_draw >= 0.35) & (event_draw < 0.65)] = "price_up"
+    event_types[~high_grade & (event_draw >= 0.65) & (event_draw < 0.85)] = "limit_up"
+    event_types[~high_grade & (event_draw >= 0.85)] = "price_down"
+
+    event_reasons = rng_pricing.choice(
+        np.array(EVENT_REASON_CODES),
+        event_count,
+        p=[0.30, 0.25, 0.15, 0.20, 0.10],
+    )
+    is_limit_event = np.isin(event_types, ["limit_up", "limit_down"])
+    before_value = np.where(
+        is_limit_event,
+        event_sample["credit_limit"].to_numpy(dtype=float),
+        event_sample["pricing"].to_numpy(dtype=float),
+    )
+    magnitude = np.where(
+        is_limit_event,
+        rng_pricing.uniform(0.10, 0.40, event_count),
+        rng_pricing.uniform(0.05, 0.20, event_count),
+    )
+    direction = np.where(np.isin(event_types, ["limit_up", "price_up"]), 1.0, -1.0)
+    after_raw = before_value * (1.0 + direction * magnitude)
+    after_value = np.where(
+        is_limit_event,
+        np.round(after_raw / 100.0) * 100.0,
+        np.round(np.clip(after_raw, 0.055, 0.30), 4),
+    )
+    delta_pct = np.where(
+        before_value > 0, (after_value - before_value) / before_value, 0.0
+    )
+    bad_within_3 = (
+        fact_repayment.loc[fact_repayment["mob"] <= 3]
+        .groupby("application_id")["dpd"]
+        .max()
+        .ge(30)
+    )
+    outcome_bad = (
+        event_sample["application_id"]
+        .map(bad_within_3)
+        .fillna(False)
+        .astype(int)
+        .to_numpy()
+    )
+    last_disburse_month = disbursed_df.groupby("person_id")["disburse_month"].max()
+    outcome_draw = np.array(
+        [
+            1 if str(last_disburse_month.get(person, "")) > month else 0
+            for person, month in zip(event_sample["person_id"], event_month)
+        ],
+        dtype=int,
+    )
+    fact_limit_price_event = pd.DataFrame(
+        {
+            "event_id": [f"SIM-E{index + 1:06d}" for index in range(event_count)],
+            "event_month": event_month,
+            "event_type": event_types.astype(str),
+            "reason_code": event_reasons.astype(str),
+            "application_id": event_sample["application_id"].to_numpy(),
+            "person_id": event_sample["person_id"].to_numpy(),
+            "risk_grade": event_grades,
+            "cohort": event_sample["disburse_month"].to_numpy(),
+            "before_value": np.round(before_value, 4),
+            "after_value": np.round(after_value, 4),
+            "delta_pct": np.round(delta_pct, 4),
+            "outcome_bad": outcome_bad,
+            "outcome_draw": outcome_draw,
+        }
+    )
+
     # ---- dimension: date ---------------------------------------------------
     date_index = pd.date_range(
         pd.Period(months[0], freq="M").start_time,
@@ -709,5 +900,6 @@ def build_simulated_warehouse(
         "dim_date": dim_date,
         "fact_application": fact_application,
         "fact_repayment": fact_repayment,
+        "fact_limit_price_event": fact_limit_price_event,
     }
 

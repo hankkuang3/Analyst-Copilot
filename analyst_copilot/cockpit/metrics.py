@@ -18,6 +18,8 @@ from analyst_copilot.cockpit.attribution import roll_rate_summary, vintage_summa
 from analyst_copilot.cockpit.warehouse import (
     CockpitWarehouse,
     DPD_BANDS,
+    PRICING_BUCKETS,
+    RISK_GRADES,
     month_add,
 )
 from analyst_copilot.mcp_tools.metric_tool import (
@@ -36,6 +38,7 @@ DIMENSION_COLUMNS = {
     "tenor": "term",
     "pricing_bucket": "pricing_bucket",
     "ticket_bucket": "ticket_bucket",
+    "risk_grade": "risk_grade",
 }
 
 #: Human labels for the structure dimensions (shown by the cockpit).
@@ -45,6 +48,7 @@ STRUCTURE_DIMENSIONS = (
     "tenor",
     "ticket_bucket",
     "pricing_bucket",
+    "risk_grade",
     "channel",
 )
 DIMENSION_VALUE_LABELS = {
@@ -72,6 +76,12 @@ DIMENSION_VALUE_LABELS = {
         "12-18%": "12-18%",
         "18-24%": "18-24%",
         "≥24%": "24%以上",
+    },
+    "risk_grade": {
+        "A": "A档（优）",
+        "B": "B档（良）",
+        "C": "C档（关注）",
+        "D": "D档（高风险）",
     },
 }
 
@@ -312,6 +322,408 @@ def operational_series_by_score_band(
         payload.update(operational_metrics(row))
         records.append(payload)
     return records
+
+
+#: 定额/定价域：分层标签（与 configs/metrics/pricing.yaml 的 layers 对齐）。
+PRICING_LAYERS = (
+    {"code": "L0", "label": "准入覆盖"},
+    {"code": "L1", "label": "额度授信"},
+    {"code": "L2", "label": "定价区分"},
+    {"code": "L4", "label": "收益近似"},
+    {"code": "L5", "label": "结构分布"},
+)
+#: 定额/定价比率指标的权重（分母）列，用于下钻/归因展示。
+PRICING_WEIGHT_KEYS = {
+    "preapproval_coverage": "order_apply_cnt",
+    "preapproval_pass_rate": "preapproval_cnt",
+    "bti_within_cap_rate": "order_apply_cnt",
+    "avg_limit_granted": "pass_cnt",
+    "avg_limit_to_income": "pass_cnt",
+    "cap_hit_rate": "pass_cnt",
+    "avg_utilization_pre": "order_apply_cnt",
+    "cd_utilization_over_rate": "order_apply_cnt",
+    "avg_pricing_disbursed": "disburse_cnt",
+    "nim_proxy": "disburse_cnt",
+    "risk_adjusted_return_proxy": "disburse_cnt",
+    "cd_share": "order_apply_cnt",
+}
+EVENT_TYPE_LABELS = {
+    "limit_up": "提额",
+    "limit_down": "降额",
+    "price_up": "提价",
+    "price_down": "降价",
+}
+EVENT_REASON_LABELS = {
+    "utilization_high": "额度使用率高",
+    "score_migration": "评分迁徙",
+    "income_change": "收入变化",
+    "risk_migration": "风险迁徙",
+    "competition": "竞争",
+}
+PRICING_FUNDING_COST = 0.035
+
+
+def pricing_metrics(row: dict[str, Any]) -> dict[str, float | int | None]:
+    """Derive the 定额定价 domain metrics from one aggregated SQL row."""
+
+    apply_cnt = _int(row.get("order_apply_cnt"))
+    preapproval_cnt = _int(row.get("preapproval_cnt"))
+    preapproval_pass_cnt = _int(row.get("preapproval_pass_cnt"))
+    pass_cnt = _int(row.get("pass_cnt"))
+    disburse_cnt = _int(row.get("disburse_cnt"))
+    bti_over_cnt = _int(row.get("bti_over_cap_cnt"))
+    credit_limit_total = _float(row.get("credit_limit_total"))
+    limit_to_income_sum = _float(row.get("limit_to_income_sum"))
+    cap_hit_cnt = _int(row.get("cap_hit_cnt"))
+    cd_over_util_cnt = _int(row.get("cd_over_util_cnt"))
+    pricing_sum = _float(row.get("pricing_sum"))
+    cd_cnt = _int(row.get("cd_cnt"))
+    avg_pricing = safe_ratio(pricing_sum, disburse_cnt)
+    pricing_a = safe_ratio(_float(row.get("pricing_sum_a")), _int(row.get("pricing_cnt_a")))
+    pricing_d = safe_ratio(_float(row.get("pricing_sum_d")), _int(row.get("pricing_cnt_d")))
+    spread = None if pricing_a is None or pricing_d is None else pricing_d - pricing_a
+    profit_proxy = safe_ratio(_float(row.get("profit_proxy_sum")), disburse_cnt)
+    return {
+        "preapproval_coverage": safe_ratio(preapproval_cnt, apply_cnt),
+        "preapproval_pass_rate": safe_ratio(preapproval_pass_cnt, preapproval_cnt),
+        "bti_within_cap_rate": safe_ratio(apply_cnt - bti_over_cnt, apply_cnt),
+        "avg_limit_granted": safe_ratio(credit_limit_total, pass_cnt),
+        "avg_limit_to_income": safe_ratio(limit_to_income_sum, pass_cnt),
+        "cap_hit_rate": safe_ratio(cap_hit_cnt, pass_cnt),
+        "avg_utilization_pre": _float(row.get("avg_utilization_pre")) if apply_cnt else None,
+        "cd_utilization_over_rate": safe_ratio(cd_over_util_cnt, apply_cnt),
+        "avg_pricing_disbursed": avg_pricing,
+        "pricing_spread_da": spread,
+        "nim_proxy": None if avg_pricing is None else avg_pricing - PRICING_FUNDING_COST,
+        "risk_adjusted_return_proxy": profit_proxy,
+        "cd_share": safe_ratio(cd_cnt, apply_cnt),
+    }
+
+
+_PRICING_AGGREGATES = """
+               COUNT(*) AS order_apply_cnt,
+               COALESCE(SUM(preapproval_flag), 0) AS preapproval_cnt,
+               COALESCE(SUM(CASE WHEN preapproval_flag = 1 AND approved = 1 THEN 1 ELSE 0 END), 0) AS preapproval_pass_cnt,
+               COALESCE(SUM(CASE WHEN bti > bti_cap THEN 1 ELSE 0 END), 0) AS bti_over_cap_cnt,
+               COALESCE(SUM(CASE WHEN approved = 1 THEN 1 ELSE 0 END), 0) AS pass_cnt,
+               COALESCE(SUM(CASE WHEN disbursed = 1 THEN 1 ELSE 0 END), 0) AS disburse_cnt,
+               COALESCE(SUM(CASE WHEN approved = 1 THEN credit_limit ELSE 0 END), 0) AS credit_limit_total,
+               COALESCE(SUM(CASE WHEN approved = 1 THEN credit_limit / NULLIF(income, 0) ELSE 0 END), 0) AS limit_to_income_sum,
+               COALESCE(SUM(cap_hit), 0) AS cap_hit_cnt,
+               COALESCE(AVG(utilization_pre), 0) AS avg_utilization_pre,
+               COALESCE(SUM(CASE WHEN risk_grade IN ('C', 'D') AND utilization_pre > 0.8 THEN 1 ELSE 0 END), 0) AS cd_over_util_cnt,
+               COALESCE(SUM(CASE WHEN disbursed = 1 THEN pricing ELSE 0 END), 0) AS pricing_sum,
+               COALESCE(SUM(CASE WHEN disbursed = 1 AND risk_grade = 'A' THEN pricing ELSE 0 END), 0) AS pricing_sum_a,
+               COALESCE(SUM(CASE WHEN disbursed = 1 AND risk_grade = 'A' THEN 1 ELSE 0 END), 0) AS pricing_cnt_a,
+               COALESCE(SUM(CASE WHEN disbursed = 1 AND risk_grade = 'D' THEN pricing ELSE 0 END), 0) AS pricing_sum_d,
+               COALESCE(SUM(CASE WHEN disbursed = 1 AND risk_grade = 'D' THEN 1 ELSE 0 END), 0) AS pricing_cnt_d,
+               COALESCE(SUM(CASE WHEN disbursed = 1 THEN pricing - 0.035 - CASE risk_grade WHEN 'A' THEN 0.010 WHEN 'B' THEN 0.020 WHEN 'C' THEN 0.045 ELSE 0.080 END ELSE 0 END), 0) AS profit_proxy_sum,
+               COALESCE(SUM(CASE WHEN risk_grade IN ('C', 'D') THEN 1 ELSE 0 END), 0) AS cd_cnt
+"""
+
+
+def _pricing_frame(
+    warehouse: CockpitWarehouse,
+    start_period: str,
+    end_period: str,
+    dimension: str | None = None,
+    value: Any = None,
+    group_by: str | None = None,
+) -> tuple[pd.DataFrame, str | None]:
+    where, params = sql_filter(dimension, value)
+    group_column = dimension_column(group_by)
+    group_select = f", {group_column} AS group_value" if group_column else ""
+    group_clause = f", {group_column}" if group_column else ""
+    group_order = f", {group_column}" if group_column else ""
+    frame = warehouse.query_df(
+        f"""
+        SELECT apply_month AS period{group_select},{_PRICING_AGGREGATES}
+        FROM fact_application
+        WHERE apply_month BETWEEN ? AND ?{where}
+        GROUP BY apply_month{group_clause}
+        ORDER BY apply_month{group_order}
+        """,
+        [start_period, end_period, *params],
+    )
+    return frame, group_column
+
+
+def pricing_snapshot(
+    warehouse: CockpitWarehouse,
+    period: str,
+    dimension: str | None = None,
+    value: Any = None,
+) -> dict[str, Any]:
+    frame, _ = _pricing_frame(warehouse, period, period, dimension, value)
+    row = frame.iloc[0].to_dict() if not frame.empty else {}
+    row.pop("period", None)
+    row.pop("group_value", None)
+    return {
+        "period": period,
+        "base": {key: _float(value) for key, value in row.items()},
+        "metrics": pricing_metrics(row),
+    }
+
+
+def pricing_series(
+    warehouse: CockpitWarehouse,
+    start_period: str,
+    end_period: str,
+    dimension: str | None = None,
+    value: Any = None,
+    group_by: str | None = None,
+) -> list[dict[str, Any]]:
+    frame, group_column = _pricing_frame(
+        warehouse, start_period, end_period, dimension, value, group_by
+    )
+    records: list[dict[str, Any]] = []
+    for row in frame.to_dict(orient="records"):
+        payload: dict[str, Any] = {"period": row["period"]}
+        if group_column:
+            payload["group"] = row.pop("group_value")
+        else:
+            row.pop("group_value", None)
+        payload["order_apply_cnt"] = _int(row.get("order_apply_cnt"))
+        payload["preapproval_cnt"] = _int(row.get("preapproval_cnt"))
+        payload["pass_cnt"] = _int(row.get("pass_cnt"))
+        payload["disburse_cnt"] = _int(row.get("disburse_cnt"))
+        payload.update(pricing_metrics(row))
+        records.append(payload)
+    return records
+
+
+def limit_price_matrix(
+    warehouse: CockpitWarehouse,
+    as_of: str,
+    lookback: int = 3,
+    filter_dimension: str | None = None,
+    filter_value: Any = None,
+) -> dict[str, Any]:
+    """Cross-tab of 风险分档 (row) x 定价分档 (col) with limit/pricing levels."""
+
+    where, params = sql_filter(filter_dimension, filter_value)
+    start = month_add(as_of, -(max(1, lookback) - 1))
+    frame = warehouse.query_df(
+        f"""
+        SELECT risk_grade AS row_value,
+               pricing_bucket AS col_value,
+               COUNT(*) AS apply_cnt,
+               COALESCE(SUM(approved), 0) AS pass_cnt,
+               COALESCE(SUM(disbursed), 0) AS disburse_cnt,
+               COALESCE(AVG(CASE WHEN approved = 1 THEN credit_limit END), 0) AS avg_limit,
+               COALESCE(AVG(CASE WHEN disbursed = 1 THEN pricing END), 0) AS avg_pricing
+        FROM fact_application
+        WHERE apply_month BETWEEN ? AND ?{where}
+        GROUP BY risk_grade, pricing_bucket
+        """,
+        [start, as_of, *params],
+    )
+    records = frame.to_dict(orient="records")
+    present_rows = {str(record["row_value"]) for record in records}
+    present_cols = {str(record["col_value"]) for record in records}
+    row_values = [code for code in RISK_GRADES if code in present_rows]
+    row_values += sorted(present_rows - set(row_values))
+    column_order = [label for label, _low, _high in PRICING_BUCKETS]
+    col_values = [label for label in column_order if label in present_cols]
+    col_values += sorted(present_cols - set(col_values))
+    row_index = {value: index for index, value in enumerate(row_values)}
+    col_index = {value: index for index, value in enumerate(col_values)}
+    counts = [[0] * len(col_values) for _ in row_values]
+    disburse_counts = [[0] * len(col_values) for _ in row_values]
+    avg_limit = [[0.0] * len(col_values) for _ in row_values]
+    avg_pricing = [[0.0] * len(col_values) for _ in row_values]
+    for record in records:
+        row = row_index[str(record["row_value"])]
+        col = col_index[str(record["col_value"])]
+        counts[row][col] = _int(record.get("apply_cnt"))
+        disburse_counts[row][col] = _int(record.get("disburse_cnt"))
+        avg_limit[row][col] = round(_float(record.get("avg_limit")), 2)
+        avg_pricing[row][col] = round(_float(record.get("avg_pricing")), 4)
+
+    summary_frame = warehouse.query_df(
+        f"""
+        SELECT risk_grade AS row_value,
+               COUNT(*) AS apply_cnt,
+               COALESCE(SUM(approved), 0) AS pass_cnt,
+               COALESCE(SUM(disbursed), 0) AS disburse_cnt,
+               COALESCE(SUM(CASE WHEN approved = 1 THEN credit_limit ELSE 0 END), 0) AS credit_limit_total,
+               COALESCE(SUM(CASE WHEN disbursed = 1 THEN pricing ELSE 0 END), 0) AS pricing_sum,
+               COALESCE(SUM(cap_hit), 0) AS cap_hit_cnt,
+               COALESCE(SUM(preapproval_flag), 0) AS preapproval_cnt
+        FROM fact_application
+        WHERE apply_month BETWEEN ? AND ?{where}
+        GROUP BY risk_grade
+        """,
+        [start, as_of, *params],
+    )
+    summary = {str(row["row_value"]): row for row in summary_frame.to_dict(orient="records")}
+    row_summary: list[dict[str, Any]] = []
+    for grade in row_values:
+        item = summary.get(grade, {})
+        apply_cnt = _int(item.get("apply_cnt"))
+        pass_cnt = _int(item.get("pass_cnt"))
+        disburse_cnt = _int(item.get("disburse_cnt"))
+        row_summary.append(
+            {
+                "grade": grade,
+                "label": dimension_value_label("risk_grade", grade),
+                "apply_cnt": apply_cnt,
+                "pass_rate": safe_ratio(pass_cnt, apply_cnt),
+                "disburse_rate": safe_ratio(disburse_cnt, pass_cnt),
+                "avg_limit": safe_ratio(_float(item.get("credit_limit_total")), pass_cnt),
+                "avg_pricing": safe_ratio(_float(item.get("pricing_sum")), disburse_cnt),
+                "cap_hit_rate": safe_ratio(_int(item.get("cap_hit_cnt")), pass_cnt),
+                "preapproval_coverage": safe_ratio(_int(item.get("preapproval_cnt")), apply_cnt),
+            }
+        )
+    return {
+        "as_of": as_of,
+        "window": {"start": start, "end": as_of},
+        "filters": {"dimension": filter_dimension, "value": filter_value},
+        "rows": row_values,
+        "row_labels": [dimension_value_label("risk_grade", value) for value in row_values],
+        "cols": col_values,
+        "col_labels": [dimension_value_label("pricing_bucket", value) for value in col_values],
+        "counts": counts,
+        "disburse_counts": disburse_counts,
+        "avg_limit": avg_limit,
+        "avg_pricing": avg_pricing,
+        "row_summary": row_summary,
+        "empty": not records,
+    }
+
+
+def adjustment_snapshot(
+    warehouse: CockpitWarehouse,
+    as_of: str,
+    lookback: int = 6,
+    filter_dimension: str | None = None,
+    filter_value: Any = None,
+) -> dict[str, Any]:
+    """调额/调价事件（fact_limit_price_event）监控与 L7 回溯摘要。"""
+
+    start = month_add(as_of, -(max(1, lookback) - 1))
+    column = dimension_column(filter_dimension)
+    if column and filter_value not in (None, ""):
+        where = f" AND a.{column} = ?"
+        params: list[Any] = [filter_value]
+    else:
+        where, params = "", []
+    base_from = (
+        "FROM fact_limit_price_event e"
+        " JOIN fact_application a ON e.application_id = a.application_id"
+    )
+
+    series_frame = warehouse.query_df(
+        f"""
+        SELECT e.event_month AS period,
+               e.event_type AS event_type,
+               COUNT(*) AS event_cnt,
+               COALESCE(AVG(e.delta_pct), 0) AS avg_delta_pct,
+               COALESCE(AVG(e.outcome_bad), 0) AS outcome_bad_rate,
+               COALESCE(AVG(e.outcome_draw), 0) AS outcome_draw_rate
+        {base_from}
+        WHERE e.event_month BETWEEN ? AND ?{where}
+        GROUP BY e.event_month, e.event_type
+        ORDER BY e.event_month, e.event_type
+        """,
+        [start, as_of, *params],
+    )
+    series = [
+        {
+            "period": row["period"],
+            "event_type": row["event_type"],
+            "event_type_label": EVENT_TYPE_LABELS.get(
+                str(row["event_type"]), str(row["event_type"])
+            ),
+            "event_cnt": _int(row.get("event_cnt")),
+            "avg_delta_pct": round(_float(row.get("avg_delta_pct")), 4),
+            "outcome_bad_rate": round(_float(row.get("outcome_bad_rate")), 4),
+            "outcome_draw_rate": round(_float(row.get("outcome_draw_rate")), 4),
+        }
+        for row in series_frame.to_dict(orient="records")
+    ]
+
+    def _grouped(column_name: str, labels: dict[str, str] | None) -> list[dict[str, Any]]:
+        frame = warehouse.query_df(
+            f"""
+            SELECT e.{column_name} AS group_value,
+                   COUNT(*) AS event_cnt,
+                   COALESCE(AVG(e.delta_pct), 0) AS avg_delta_pct,
+                   COALESCE(AVG(e.outcome_bad), 0) AS outcome_bad_rate,
+                   COALESCE(AVG(e.outcome_draw), 0) AS outcome_draw_rate
+            {base_from}
+            WHERE e.event_month BETWEEN ? AND ?{where}
+            GROUP BY e.{column_name}
+            ORDER BY event_cnt DESC
+            """,
+            [start, as_of, *params],
+        )
+        rows = []
+        for row in frame.to_dict(orient="records"):
+            key = str(row["group_value"])
+            rows.append(
+                {
+                    "group": key,
+                    "label": (labels or {}).get(key, key),
+                    "event_cnt": _int(row.get("event_cnt")),
+                    "avg_delta_pct": round(_float(row.get("avg_delta_pct")), 4),
+                    "outcome_bad_rate": round(_float(row.get("outcome_bad_rate")), 4),
+                    "outcome_draw_rate": round(_float(row.get("outcome_draw_rate")), 4),
+                }
+            )
+        return rows
+
+    recent_frame = warehouse.query_df(
+        f"""
+        SELECT e.event_id, e.event_month, e.event_type, e.reason_code,
+               e.risk_grade, e.before_value, e.after_value, e.delta_pct,
+               e.outcome_bad, e.outcome_draw
+        {base_from}
+        WHERE e.event_month BETWEEN ? AND ?{where}
+        ORDER BY e.event_month DESC, e.event_id DESC
+        LIMIT 20
+        """,
+        [start, as_of, *params],
+    )
+    recent = []
+    for row in recent_frame.to_dict(orient="records"):
+        recent.append(
+            {
+                "event_id": row["event_id"],
+                "event_month": row["event_month"],
+                "event_type": row["event_type"],
+                "event_type_label": EVENT_TYPE_LABELS.get(
+                    str(row["event_type"]), str(row["event_type"])
+                ),
+                "reason_code": row["reason_code"],
+                "reason_label": EVENT_REASON_LABELS.get(
+                    str(row["reason_code"]), str(row["reason_code"])
+                ),
+                "risk_grade": row["risk_grade"],
+                "before_value": _float(row.get("before_value")),
+                "after_value": _float(row.get("after_value")),
+                "delta_pct": round(_float(row.get("delta_pct")), 4),
+                "outcome_bad": _int(row.get("outcome_bad")),
+                "outcome_draw": _int(row.get("outcome_draw")),
+            }
+        )
+
+    by_type = _grouped("event_type", EVENT_TYPE_LABELS)
+    for item in by_type:
+        item["group_label"] = item.pop("label")
+    return {
+        "as_of": as_of,
+        "window": {"start": start, "end": as_of},
+        "filters": {"dimension": filter_dimension, "value": filter_value},
+        "total_events": sum(item["event_cnt"] for item in by_type),
+        "by_type": by_type,
+        "by_reason": _grouped("reason_code", EVENT_REASON_LABELS),
+        "by_grade": _grouped("risk_grade", DIMENSION_VALUE_LABELS["risk_grade"]),
+        "series": series,
+        "recent": recent,
+        "event_types": list(EVENT_TYPE_LABELS),
+    }
 
 
 def risk_cohort_window(
@@ -832,6 +1244,15 @@ def metric_series(
             if row["metric"] == code
         ]
 
+    if metric.domain == "pricing":
+        rows = pricing_series(
+            warehouse, start_period, end_period, dimension, value, group_by
+        )
+        return [
+            {"period": row["period"], "group": row.get("group"), "value": row.get(code)}
+            for row in rows
+        ]
+
     raise ValueError(f"unsupported metric domain: {metric.domain}")
 
 
@@ -854,6 +1275,7 @@ def drilldown_series(
 
     metric = catalog.metric(code)
     weight_key = OPERATIONAL_WEIGHT_KEYS.get(code)
+    pricing_weight_key = PRICING_WEIGHT_KEYS.get(code)
     risk_weight_key = next(
         (key for measure, key in RISK_WEIGHT_KEYS.items() if code.endswith(f"_{measure}")),
         None,
@@ -891,6 +1313,21 @@ def drilldown_series(
                 "value": row.get(code),
                 "base": row.get("order_apply_cnt"),
                 "weight": row.get(weight_key) if weight_key else None,
+            }
+            for row in rows
+        ]
+
+    if metric.domain == "pricing":
+        rows = pricing_series(
+            warehouse, start_period, end_period, dimension, value, breakdown
+        )
+        return [
+            {
+                "period": row["period"],
+                "group": row.get("group"),
+                "value": row.get(code),
+                "base": row.get("order_apply_cnt"),
+                "weight": row.get(pricing_weight_key) if pricing_weight_key else None,
             }
             for row in rows
         ]
@@ -1146,6 +1583,7 @@ _BREAKDOWN_LABELS = {
     "tenor": "期限",
     "pricing_bucket": "定价",
     "ticket_bucket": "件均",
+    "risk_grade": "风险分档",
 }
 
 #: Public alias so glossary cards can reuse the same Chinese labels.
