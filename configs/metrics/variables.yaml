@@ -1,0 +1,180 @@
+version: "1.0"
+domain: variables
+label: 变量稳定性
+description: >-
+  申请人评分与核心进件变量的分布稳定性。PSI/CSI 以基线月分布为期望、
+  当期分布为实际，值越大说明分布漂移越明显。全部基于虚构模拟数据。
+dimensions:
+  - product
+  - channel
+  - segment
+  - region
+  - customer_type
+  - new_vs_existing
+  - tenor
+  - pricing_bucket
+  - ticket_bucket
+baseline_lag_months: 6
+metrics:
+  - code: psi_score
+    name: 评分 PSI
+    kind: numeric
+    feature: score
+    feature_label: 申请评分
+    numerator: 当期评分分布
+    denominator: 基线期评分分布
+    higher_is_worse: true
+    description: 评分分布的群体稳定性指数（PSI）。
+  - code: csi_score
+    name: 评分 CSI
+    kind: numeric
+    feature: score
+    feature_label: 申请评分
+    numerator: 当期评分分布
+    denominator: 基线期评分分布
+    higher_is_worse: true
+    description: 单变量稳定性指数，与评分 PSI 同源，用于统一展示。
+  - code: csi_income
+    name: 收入 CSI
+    kind: numeric
+    feature: income
+    feature_label: 月收入
+    numerator: 当期收入分布
+    denominator: 基线期收入分布
+    higher_is_worse: true
+    description: 收入分布的稳定性指数。
+  - code: csi_debt_ratio
+    name: 负债率 CSI
+    kind: numeric
+    feature: debt_ratio
+    feature_label: 负债率
+    numerator: 当期负债率分布
+    denominator: 基线期负债率分布
+    higher_is_worse: true
+    description: 负债率分布的稳定性指数。
+  - code: csi_multi_head
+    name: 多头 CSI
+    kind: categorical
+    feature: multi_head
+    feature_label: 多头次数
+    numerator: 当期多头分布
+    denominator: 基线期多头分布
+    higher_is_worse: true
+    description: 多头次数分布的稳定性指数（离散分箱）。
+  - code: csi_consumption
+    name: 消费 CSI
+    kind: numeric
+    feature: consumption
+    feature_label: 月均消费
+    numerator: 当期消费分布
+    denominator: 基线期消费分布
+    higher_is_worse: true
+    description: 月均消费金额分布的稳定性指数。
+  - code: csi_occupation
+    name: 职业 CSI
+    kind: categorical
+    feature: occupation
+    feature_label: 职业
+    numerator: 当期职业分布
+    denominator: 基线期职业分布
+    higher_is_worse: true
+    description: 职业分布（离散）的稳定性指数。
+  - code: csi_customer_type
+    name: 新老客结构 CSI
+    kind: categorical
+    feature: customer_type
+    feature_label: 客户类型
+    numerator: 当期客户类型分布
+    denominator: 基线期客户类型分布
+    higher_is_worse: true
+    description: 五档新老客结构分布的稳定性指数。
+  - code: csi_prev_draw_gap
+    name: 距上次放款 CSI
+    kind: numeric
+    feature: prev_draw_gap_months
+    feature_label: 距上次放款月数
+    numerator: 当期分布
+    denominator: 基线期分布
+    higher_is_worse: true
+    description: 距上次放款月数分布的稳定性指数（首借为空值，不计入）。
+  - code: csi_prev_settle_gap
+    name: 距上次结清 CSI
+    kind: numeric
+    feature: prev_settle_gap_months
+    feature_label: 距上次结清月数
+    numerator: 当期分布
+    denominator: 基线期分布
+    higher_is_worse: true
+    description: 距上次结清月数分布的稳定性指数（未结清为空值，不计入）。
+  - code: csi_history_reject
+    name: 历史拒绝次数 CSI
+    kind: numeric
+    feature: history_reject_cnt
+    feature_label: 历史拒绝次数
+    numerator: 当期分布
+    denominator: 基线期分布
+    higher_is_worse: true
+    description: 历史拒绝次数分布的稳定性指数。
+  - code: csi_ever_rejected
+    name: 是否曾被拒 CSI
+    kind: categorical
+    feature: ever_rejected
+    feature_label: 是否曾被拒
+    numerator: 当期分布
+    denominator: 基线期分布
+    higher_is_worse: true
+    description: 是否曾被拒分布（离散）的稳定性指数。
+  - code: psi_anti_fraud
+    name: 反欺诈模型 PSI
+    kind: numeric
+    feature: anti_fraud_score
+    feature_label: 反欺诈分
+    numerator: 当期分数分布
+    denominator: 基线期分数分布
+    higher_is_worse: true
+    description: 反欺诈模型输出分布的群体稳定性指数。
+  - code: psi_credit
+    name: 信用模型 PSI
+    kind: numeric
+    feature: credit_score
+    feature_label: 信用分
+    numerator: 当期分数分布
+    denominator: 基线期分数分布
+    higher_is_worse: true
+    description: 信用模型输出分布的群体稳定性指数。
+  - code: psi_limit
+    name: 额度模型 PSI
+    kind: numeric
+    feature: limit_score
+    feature_label: 额度分
+    numerator: 当期分数分布
+    denominator: 基线期分数分布
+    higher_is_worse: true
+    description: 额度模型输出分布的群体稳定性指数。
+  - code: psi_pricing
+    name: 定价模型 PSI
+    kind: numeric
+    feature: pricing_score
+    feature_label: 定价分
+    numerator: 当期分数分布
+    denominator: 基线期分数分布
+    higher_is_worse: true
+    description: 定价模型输出分布的群体稳定性指数。
+  - code: psi_inlife
+    name: 贷中模型 PSI
+    kind: numeric
+    feature: inlife_score
+    feature_label: 贷中分（MOB3）
+    numerator: 当期 MOB3 分数分布
+    denominator: 基线期 MOB3 分数分布
+    higher_is_worse: true
+    description: 贷中模型（MOB3 行为分）输出分布的群体稳定性指数。
+  - code: psi_postloan
+    name: 贷后模型 PSI
+    kind: numeric
+    feature: postloan_score
+    feature_label: 贷后分（MOB6）
+    numerator: 当期 MOB6 分数分布
+    denominator: 基线期 MOB6 分数分布
+    higher_is_worse: true
+    description: 贷后模型（MOB6 行为分）输出分布的群体稳定性指数。

@@ -1,0 +1,68 @@
+version: "1.0"
+description: >-
+  监控告警阈值配置。P0 仅做展示与提示，不触发任何自动处置动作。
+variable:
+  psi_threshold: 0.1
+  csi_threshold: 0.1
+  high_severity_multiplier: 2.0
+  scan_periods: 12
+business:
+  relative_change_threshold: 0.15
+  absolute_rate_change_threshold: 0.02
+  high_severity_multiplier: 2.0
+  scan_periods: 12
+  metrics:
+    - order_apply_cnt
+    - person_apply_cnt
+    - order_pass_rate
+    - person_pass_rate
+    - disburse_amount
+    - risk_fpd30_order_rate
+    - risk_mob3_30_order_rate
+    - risk_fpd30_amount_rate
+    - risk_mob3_30_amount_rate
+    - risk_mob12_90_order_rate
+    - risk_mob12_90_amount_rate
+    - recovery_rate
+  # 最小样本闸门：分母/样本低于该值时抑制该期告警，避免小样本噪声。
+  min_sample:
+    default: 100
+    metrics:
+      order_apply_cnt: 100
+      person_apply_cnt: 100
+      order_pass_rate: 100
+      person_pass_rate: 100
+      disburse_amount: 50
+      risk_fpd30_order_rate: 50
+      risk_mob3_30_order_rate: 50
+      # 金额率沿用同一风险桶的笔数门槛（与 order_rate 对齐，便于横向比较）。
+      risk_fpd30_amount_rate: 50
+      risk_mob3_30_amount_rate: 50
+      risk_mob12_90_order_rate: 50
+      risk_mob12_90_amount_rate: 50
+      recovery_rate: 100000
+  # 统计漂移检测：稳健 z-score / EWMA / 滚动分位 + BH-FDR 多重比较校正。
+  statistics:
+    enabled: true
+    window: 6
+    zscore_threshold: 3.0
+    ewma_alpha: 0.3
+    percentile_high: 0.99
+    percentile_low: 0.01
+    fdr_q: 0.1
+    min_history: 3
+# 风险排序监控：倒挂检测 + 模型排序能力（AUC/KS）漂移。仅展示，不自动处置。
+ranking:
+  model: credit
+  mob: 3
+  bins: 10
+  lookback: 3
+  min_sample: 200
+  tolerance: 0.01
+  inversion_rate_threshold: 0.34
+  max_gap_threshold: 0.05
+  ordering_lookback: 12
+  auc_min: 0.55
+  auc_drop_threshold: 0.05
+recovery:
+  min_bad_debt_amount: 100000

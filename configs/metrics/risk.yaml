@@ -1,0 +1,104 @@
+version: "1.0"
+domain: risk
+label: 风险表现
+description: >-
+  以放款月（cohort）为批次口径的首次逾期（FPD）与账龄（MOB）风险指标。
+  每个档位同时提供笔数、人数、未还金额与三种比率，全部基于虚构模拟数据。
+dimensions:
+  - product
+  - channel
+  - segment
+  - region
+  - customer_type
+  - new_vs_existing
+  - tenor
+  - pricing_bucket
+  - ticket_bucket
+cohort_window: 3
+buckets:
+  - code: fpd0
+    name: FPD 0+
+    mob: 1
+    dpd_min: 1
+    description: 首期到期即逾期（逾期天数 ≥ 1）。
+  - code: fpd7
+    name: FPD 7+
+    mob: 1
+    dpd_min: 7
+    description: 首期逾期 ≥ 7 天。
+  - code: fpd30
+    name: FPD 30+
+    mob: 1
+    dpd_min: 30
+    description: 首期逾期 ≥ 30 天，常作为首期风险主指标。
+  - code: mob3_30
+    name: MOB3-30+
+    mob: 3
+    dpd_min: 30
+    description: 第 3 个账龄月末逾期 ≥ 30 天。
+  - code: mob6_60
+    name: MOB6-60+
+    mob: 6
+    dpd_min: 60
+    description: 第 6 个账龄月末逾期 ≥ 60 天。
+  - code: mob12_90
+    name: MOB12-90+
+    mob: 12
+    dpd_min: 90
+    description: 第 12 个账龄月末逾期 ≥ 90 天。
+measures:
+  - code: order_cnt
+    name: 笔数
+    entity: order
+    unit: 笔
+    numerator: 该档位订单数
+    denominator: null
+    description: 处于该逾期档位的放款订单数。
+  - code: person_cnt
+    name: 人数
+    entity: person
+    unit: 人
+    numerator: 该档位去重人数
+    denominator: null
+    description: 处于该逾期档位的去重借款人数。
+  - code: amount
+    name: 金额总数
+    entity: amount
+    unit: 元
+    numerator: 该档位未还本金合计
+    denominator: null
+    description: 该档位订单的未还本金合计。
+  - code: order_rate
+    name: 笔数率
+    entity: ratio
+    unit: "%"
+    numerator: 该档位订单数
+    denominator: 同批次同账龄的放款订单数
+    description: 笔数口径风险率。
+  - code: person_rate
+    name: 人数率
+    entity: ratio
+    unit: "%"
+    numerator: 该档位人数
+    denominator: 同批次同账龄的放款人数
+    description: 人数口径风险率。
+  - code: amount_rate
+    name: 金额率
+    entity: ratio
+    unit: "%"
+    numerator: 该档位逾期未还本金合计
+    denominator: 同批次同账龄的放款本金合计
+    description: 逾期未还本金 / 放款本金，金额口径风险率（与笔数率、人数率同一 cohort 窗口）。
+special_metrics:
+  - code: migration_matrix
+    name: DPD 迁移矩阵
+    entity: matrix
+    unit: "%"
+    description: 相邻两个自然月同一批订单的 DPD 档位迁移占比。
+  - code: recovery_rate
+    name: 坏账回收率
+    entity: ratio
+    unit: "%"
+    numerator: 回收金额合计
+    denominator: 核销金额合计
+    description: 核销贷款的回收金额占核销金额比例，按观察期汇总。

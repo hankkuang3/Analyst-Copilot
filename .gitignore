@@ -1,0 +1,30 @@
+# --- Python / tooling caches ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+
+# --- OS ---
+.DS_Store
+
+# --- Local virtualenvs (schedule_agent 自带独立 venv) ---
+.venv/
+**/.venv/
+venv/
+
+# --- Local manual backups ---
+.backup/
+
+# --- Runtime logs (审计 JSONL 作为成果保留，不忽略) ---
+*.log
+
+# --- Secrets / scratch ---
+.env
+*.env
+Untitled-1.ipynb

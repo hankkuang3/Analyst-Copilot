@@ -1,0 +1,161 @@
+version: "1.0"
+domain: operational
+label: 运营漏斗
+description: >-
+  申请-审批-放款全链路的规模与转化指标。数据全部来自虚构模拟数仓（SIM-* 编号），
+  仅用于分析师驾驶舱做口径演示，不代表任何真实业务。
+dimensions:
+  - product
+  - channel
+  - segment
+  - region
+  - customer_type
+  - new_vs_existing
+  - tenor
+  - pricing_bucket
+  - ticket_bucket
+metrics:
+  - code: order_apply_cnt
+    name: 申请笔数
+    entity: order
+    unit: 笔
+    numerator: 期内去重申请订单数（application_id）
+    denominator: null
+    higher_is_worse: false
+    description: 按申请日期归属月份统计的申请订单量。
+  - code: order_pass_cnt
+    name: 通过笔数
+    entity: order
+    unit: 笔
+    numerator: 审批结果为通过的订单数
+    denominator: null
+    higher_is_worse: false
+    description: 审批环节口径，未考虑后续放款流失。
+  - code: order_disburse_cnt
+    name: 放款笔数
+    entity: order
+    unit: 笔
+    numerator: 实际完成放款的订单数
+    denominator: null
+    higher_is_worse: false
+    description: 放款口径，审批通过但客户放弃或后验拒绝的不计入。
+  - code: order_pass_rate
+    name: 笔数通过率
+    entity: ratio
+    unit: "%"
+    numerator: 通过笔数
+    denominator: 申请笔数
+    higher_is_worse: false
+    description: 审批通过率（笔数口径），默认展示为百分比。
+  - code: order_disburse_rate
+    name: 笔数放款率
+    entity: ratio
+    unit: "%"
+    numerator: 放款笔数
+    denominator: 通过笔数
+    higher_is_worse: false
+    description: 通过后的放款转化率（笔数口径）。
+  - code: person_apply_cnt
+    name: 申请人数
+    entity: person
+    unit: 人
+    numerator: 期内去重申请人数（person_id）
+    denominator: null
+    higher_is_worse: false
+    description: 同一申请人同月多笔申请只计 1 人。
+  - code: person_pass_cnt
+    name: 通过人数
+    entity: person
+    unit: 人
+    numerator: 期内至少 1 笔审批通过的去重人数
+    denominator: null
+    higher_is_worse: false
+    description: 人数口径，与笔数口径分开展示。
+  - code: person_disburse_cnt
+    name: 放款人数
+    entity: person
+    unit: 人
+    numerator: 期内至少 1 笔放款的去重人数
+    denominator: null
+    higher_is_worse: false
+    description: 人数口径，与笔数口径分开展示。
+  - code: person_pass_rate
+    name: 人数通过率
+    entity: ratio
+    unit: "%"
+    numerator: 通过人数
+    denominator: 申请人数
+    higher_is_worse: false
+    description: 审批通过率（人数口径）。
+  - code: person_disburse_rate
+    name: 人数放款率
+    entity: ratio
+    unit: "%"
+    numerator: 放款人数
+    denominator: 通过人数
+    higher_is_worse: false
+    description: 通过后的放款转化率（人数口径）。
+  - code: disburse_amount
+    name: 放款总量
+    entity: amount
+    unit: 元
+    numerator: 放款本金合计
+    denominator: null
+    higher_is_worse: false
+    description: 期内放款合同本金合计。
+  - code: avg_ticket_order
+    name: 件均放款（笔）
+    entity: amount
+    unit: 元
+    numerator: 放款本金合计
+    denominator: 放款笔数
+    higher_is_worse: false
+    description: 单笔平均放款金额。
+  - code: avg_ticket_person
+    name: 件均放款（人）
+    entity: amount
+    unit: 元
+    numerator: 放款本金合计
+    denominator: 放款人数
+    higher_is_worse: false
+    description: 单客平均放款金额。
+  - code: credit_limit_total
+    name: 授信额度合计
+    entity: amount
+    unit: 元
+    numerator: 审批通过订单的授信额度合计
+    denominator: null
+    higher_is_worse: false
+    description: 四段式漏斗中「授信」环节的额度规模。
+  - code: avg_credit_limit_order
+    name: 笔均授信额度
+    entity: amount
+    unit: 元
+    numerator: 授信额度合计
+    denominator: 通过笔数
+    higher_is_worse: false
+    description: 审批通过订单的平均授信额度。
+  - code: credit_utilization_rate
+    name: 额度支用率
+    entity: ratio
+    unit: "%"
+    numerator: 放款金额合计
+    denominator: 授信额度合计
+    higher_is_worse: false
+    description: 已支用额度占已授信额度的比例，反映额度转化效率。
+  - code: avg_pricing
+    name: 平均定价
+    entity: ratio
+    unit: "%"
+    numerator: 申请订单定价（APR）之和
+    denominator: 申请订单数
+    higher_is_worse: true
+    description: 申请订单的平均年化定价。
+  - code: avg_term
+    name: 平均期限
+    entity: ratio
+    unit: 月
+    numerator: 放款订单期限之和
+    denominator: 放款笔数
+    higher_is_worse: false
+    description: 放款订单的平均期限（月）。

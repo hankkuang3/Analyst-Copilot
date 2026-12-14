@@ -1,0 +1,87 @@
+# 虚构信用卡风控 RAG 知识库原型
+
+本目录是独立的本地 RAG demo，不修改或依赖同级的 `schedule_agent`。知识库只能放入**虚构、脱敏的模拟文档**；禁止导入真实企业内部指标、策略、SOP 或个人信息。
+
+## 功能
+
+- 批量加载 Markdown，支持 YAML 风格 front matter、切片和版本/状态元数据。
+- 使用 Chroma 持久化向量索引；内置本地特征哈希嵌入，不下载模型或发送文档到外部服务。
+- 检索排序与相关性闸门使用 BM25 词项重合度（与嵌入共用同一分词器）；问题与所有片段都没有词项重合时（如「你好」）返回未命中，而不是噪声结果。
+- 仅检索 `status: active` 的文档；将某文档标记为 `inactive` 后重新导入即可让旧片段退出检索。
+- 默认返回检索到的原文摘录和来源引用；设置 Anthropic API Key 后，可使用 Anthropic 基于检索上下文生成答案，仍会附上来源。
+- 附有完全虚构的指标字典和催收 SOP 样例。
+
+此为原型：本地特征哈希嵌入用于验证端到端流程，检索排序则由 BM25 词项重合度决定（不依赖哈希向量的余弦距离），两者都不等同于生产级语义嵌入。Anthropic 模式会把问题和检索到的模拟片段发送给 Anthropic API；请勿用于真实敏感数据。
+
+## 环境和启动
+
+使用已配置的 `risk-agent` Conda 环境（Python 3.12）；不需要新建环境或安装额外依赖。终端每次运行前先激活环境：
+
+```bash
+cd /Users/hankkuang/Code/risk-agent
+conda activate risk-agent
+```
+
+批量导入默认示例文档：
+
+```bash
+python -m rag_knowledge ingest
+```
+
+导入自己的**虚构模拟 Markdown**目录：
+
+```bash
+python -m rag_knowledge ingest --docs rag_knowledge/documents
+```
+
+在终端提问或启动交互模式：
+
+```bash
+python -m rag_knowledge ask "ODR-7 如何计算？"
+python -m rag_knowledge ask
+```
+
+可选 Anthropic 答案生成（未设置时只使用本地检索摘录）：
+
+```bash
+export ANTHROPIC_API_KEY="你的 API Key"
+export ANTHROPIC_MODEL="claude-3-5-haiku-latest"  # 可选
+python -m rag_knowledge ask "催收沟通前需要检查什么？"
+```
+
+Chroma 数据默认保存在 `rag_knowledge/chroma_db/`。需要将文档库或数据库放到其他目录时，可在子命令前传 `--store`，例如：
+
+```bash
+python -m rag_knowledge --store /tmp/risk-rag-db ingest
+python -m rag_knowledge --store /tmp/risk-rag-db ask "ODR-7 如何计算？"
+```
+
+## 文档格式与版本
+
+每个 `.md` 文件在开头提供以下 front matter：
+
+```yaml
+---
+document_id: demo-risk-metric-dictionary
+title: 虚构风控指标字典
+version: "1.0"
+status: active
+effective_date: "2026-01-01"
+---
+```
+
+`document_id` 是逻辑文档标识，`version` 用于展示版本，`status` 仅支持 `active` 或 `inactive`。导入同一个 `document_id` 会替换该文档之前已入库的片段；失效版本请设为 `inactive` 并重新导入。每次导入都以所选 Markdown 目录为准。
+
+## 测试
+
+```bash
+conda activate risk-agent
+python -m unittest discover -s rag_knowledge/tests -v
+```
+
+## 示例提问
+
+- `ODR-7 的分子和分母分别是什么？`
+- `ODR-7 达到示例阈值后应该怎么做？`
+- `催收联系前需要检查哪些事项？`
+- `身份无法核实时，沟通人员应该怎么处理？`

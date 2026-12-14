@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>风控分析师驾驶舱 · Analyst Copilot</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">AC</span>
+      <div>
+        <h1>风控分析师驾驶舱</h1>
+        <p>Analyst Copilot · 只读模拟数仓 · 仅供演示</p>
+      </div>
+    </div>
+    <div class="controls">
+      <label>观察月<select id="as-of"></select></label>
+      <label>筛选维度<select id="dimension"></select></label>
+      <label>维度取值<select id="dimension-value" disabled></select></label>
+      <label>回溯月数<select id="lookback">
+        <option value="6">6</option>
+        <option value="12" selected>12</option>
+        <option value="18">18</option>
+        <option value="24">24</option>
+      </select></label>
+      <button id="refresh" class="primary" type="button">刷新数据</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <nav class="tabs" id="tabs">
+    <button type="button" data-tab="overview" class="active">总览</button>
+    <button type="button" data-tab="alerts">预警中心</button>
+    <button type="button" data-tab="metrics">指标明细</button>
+    <button type="button" data-tab="analysis">专题分析</button>
+    <button type="button" data-tab="reports">报告中心</button>
+    <button type="button" data-tab="audit">审计与引用</button>
+  </nav>
+
+  <main>
+    <section class="tab-panel active" id="tab-overview">
+      <div class="kpi-grid" id="kpi-grid"></div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>运营漏斗</h2>
+            <span class="hint" id="funnel-period"></span>
+          </div>
+          <div id="funnel" class="bars"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>核心趋势</h2>
+            <select id="trend-metric"></select>
+          </div>
+          <div id="trend-chart" class="chart"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>客群结构</h2>
+          <span class="hint" id="structure-hint"></span>
+          <select id="structure-dimension"></select>
+        </div>
+        <div id="structure-funnel" class="bars"></div>
+        <div class="grid two">
+          <div id="structure-table"></div>
+          <div>
+            <div class="row">
+              <label>交叉行 <select id="structure-row"></select></label>
+              <label>交叉列 <select id="structure-col"></select></label>
+            </div>
+            <div id="structure-matrix" class="heatmap"></div>
+          </div>
+        </div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>风险分桶</h2>
+            <span class="hint" id="risk-hint"></span>
+          </div>
+          <div id="risk-table"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>变量稳定性</h2>
+            <span class="hint" id="variable-hint"></span>
+          </div>
+          <div id="variable-table"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>变量 / 模型 PSI-CSI 热力图</h2>
+          <span class="hint" id="variable-heatmap-hint"></span>
+        </div>
+        <div id="variable-heatmap" class="heatmap"></div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head"><h2>模型排序监控</h2><span class="hint" id="model-hint"></span></div>
+          <div id="model-monitor"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>排序倒挂（分数分箱坏率）</h2><span class="hint" id="inversion-hint"></span></div>
+          <div id="inversion-table"></div>
+        </div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head"><h2>催收回收率</h2><span class="hint" id="recovery-hint"></span></div>
+          <div id="recovery-chart" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>迁移矩阵</h2><span class="hint" id="migration-hint"></span></div>
+          <div id="migration" class="heatmap"></div>
+        </div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>Vintage 账龄曲线</h2>
+            <span class="hint" id="vintage-hint"></span>
+            <select id="vintage-metric">
+              <option value="amount">金额口径</option>
+              <option value="order">笔数口径</option>
+            </select>
+          </div>
+          <div id="vintage-trend" class="chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>账龄 × 逾期率矩阵</h2><span class="hint" id="vintage-matrix-hint"></span></div>
+          <div id="vintage-matrix" class="heatmap"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-alerts">
+      <div class="toolbar">
+        <strong id="alert-summary">预警</strong>
+        <span class="spacer"></span>
+        <label class="small muted">严重度
+          <select id="alert-severity">
+            <option value="">全部</option>
+            <option value="high">高</option>
+            <option value="warn">中</option>
+          </select>
+        </label>
+        <label class="small muted">类型
+          <select id="alert-kind">
+            <option value="">全部</option>
+            <option value="business">业务指标</option>
+            <option value="variable">变量稳定性</option>
+            <option value="rank_inversion">排序倒挂</option>
+            <option value="model_drift">模型漂移</option>
+          </select>
+        </label>
+      </div>
+      <div id="alert-list" class="alert-list"></div>
+    </section>
+
+    <section class="tab-panel" id="tab-metrics">
+      <div class="metric-layout">
+        <div class="card">
+          <div class="card-head"><h2>指标目录</h2><span class="hint" id="metric-count"></span></div>
+          <div class="metric-list" id="metric-list"></div>
+        </div>
+        <div class="card" id="metric-detail">
+          <div class="empty">选择左侧指标查看趋势与口径。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-analysis">
+      <div class="card" id="chat-card">
+        <div class="card-head">
+          <h2>对话式专题分析</h2>
+          <span class="hint">自然语言 → 白名单槽位 → 确定性引擎；缺参自动追问</span>
+          <span class="llm-badge" id="chat-llm" hidden></span>
+        </div>
+        <div id="chat-log" class="chat-log">
+          <div class="empty">试试：「近 12 个月 MOB12-90+ 金额率的趋势」「分渠道看笔数通过率」</div>
+        </div>
+        <form class="row chat-form" id="chat-form">
+          <input type="text" id="chat-input" placeholder="用一句话描述专题分析需求…" autocomplete="off" />
+          <button type="submit" class="primary">发送</button>
+          <button type="button" class="ghost small" id="chat-reset">新会话</button>
+        </form>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head"><h2>新建专题分析</h2><span class="hint">结果自动归档到报告中心</span></div>
+          <form class="analysis" id="analysis-form">
+            <div class="row">
+              <label>分析场景
+                <select id="analysis-scenario">
+                  <option value="trend">指标趋势与归因</option>
+                  <option value="backtest">准入规则回测</option>
+                  <option value="drilldown">预警下钻分析</option>
+                </select>
+              </label>
+              <label>报告标题（可选）
+                <input type="text" id="analysis-title" placeholder="留空自动生成" />
+              </label>
+            </div>
+            <fieldset id="analysis-metrics-fieldset">
+              <legend>关注指标（最多 4 个）</legend>
+              <div class="checks" id="analysis-metrics"></div>
+            </fieldset>
+            <div class="row" id="backtest-fields" hidden>
+              <label>评分阈值（逗号分隔，300-950）
+                <input type="text" id="analysis-thresholds" value="580,620,650" />
+              </label>
+            </div>
+            <div id="drilldown-fields" hidden>
+              <div id="drilldown-banner" class="drilldown-banner">
+                <div class="small muted">请先在“预警中心”点击某条预警的“下钻分析”。</div>
+              </div>
+              <div class="row">
+                <label>横向下钻维度（可多选）
+                  <select id="analysis-breakdown" multiple size="5">
+                    <option value="channel" selected>渠道</option>
+                    <option value="segment" selected>客群</option>
+                    <option value="customer_type">新老客</option>
+                    <option value="tenor">期限</option>
+                    <option value="ticket_bucket">件均</option>
+                    <option value="pricing_bucket">定价</option>
+                    <option value="product">产品</option>
+                    <option value="region">区域</option>
+                    <option value="score_band" selected>评分分档</option>
+                  </select>
+                </label>
+                <span class="hint">评分分档仅对运营类指标生效，风险指标自动忽略。</span>
+              </div>
+            </div>
+            <div class="row">
+              <label>拆分维度
+                <select id="analysis-group">
+                  <option value="">不拆分</option>
+                </select>
+              </label>
+              <button type="submit" class="primary">生成分析报告</button>
+            </div>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>分析结果</h2>
+            <a id="analysis-download" class="small" hidden>下载 Markdown</a>
+          </div>
+          <div id="analysis-hitl" class="hitl" hidden></div>
+          <div id="analysis-output"><div class="empty">尚未生成分析。</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-reports">
+      <div class="report-layout">
+        <div class="card">
+          <div class="card-head">
+            <h2>历史报告</h2>
+            <button type="button" id="reports-refresh" class="ghost small">刷新</button>
+          </div>
+          <form class="row report-search" id="report-search-form">
+            <input type="search" id="report-search" placeholder="搜索标题 / 场景 / 指标 / 期间…" />
+            <button type="submit" class="ghost small">搜索</button>
+          </form>
+          <div id="report-list"></div>
+          <div id="report-pager" class="pager" hidden></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 id="report-title">报告预览</h2>
+            <a id="report-download" class="small" hidden>下载 Markdown</a>
+          </div>
+          <div id="report-view"><div class="empty">选择左侧报告查看内容。</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-audit">
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head">
+            <h2>审计追踪</h2>
+            <button type="button" id="audit-refresh" class="ghost small">刷新</button>
+          </div>
+          <p class="small muted">运行记录仅追加、不覆盖：每次分析都会写入参数、SQL、引用与 HITL 状态。</p>
+          <div id="audit-list"><div class="empty">加载中…</div></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>知识库检索</h2>
+            <span class="hint">与报告引用使用同一检索链路</span>
+          </div>
+          <form class="row knowledge-form" id="knowledge-form">
+            <input type="text" id="knowledge-query" placeholder="例如：FPD-30 首期逾期率" />
+            <button type="submit" class="ghost small">检索</button>
+          </form>
+          <div id="knowledge-hits"><div class="empty">输入口径关键词检索知识库。</div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
+
