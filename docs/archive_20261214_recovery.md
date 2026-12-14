@@ -86,3 +86,14 @@ python -m pytest -q          # 期望: 287 passed, 47 subtests passed
 
 - 见 [`roadmap.md`](../roadmap.md)「三、统一实施路线」与 [`docs/cockpit_handoff.md`](cockpit_handoff.md) 末尾「后续可扩展点」。
 - 可考虑：更多 LLM provider（保持 key-free 分支约定）、模型切换 UI、AI 摘要评估用例、快照/备份自动化。
+
+## 9. 留档清单（2026-12-14）
+
+| 产物 | 位置 | 说明 |
+|---|---|---|
+| Git 远端 | `git@github.com:hankkuang3/Analyst-Copilot.git`（`main`，私有） | 代码 / 文档 / 测试 / 配置 / 知识库 / 脚本；首次提交 `1f63e08` |
+| 离线快照 | `/Users/hankkuang/Code/risk-agent-20261214.tar.gz` | 完整工作树（含 `analyst_copilot/logs/`、`analyst_copilot/reports/cockpit/`、`.git`），已排除缓存 / `.venv` / `.backup` |
+| 恢复指南 | `docs/archive_20261214_recovery.md`（本文） | 重启后按「第 3 节」恢复 |
+
+> 说明：仓库原有 `analyst_copilot/.gitignore` 忽略 `logs/` 与 `reports/cockpit/`，因此运行期审计 JSONL 与驾驶舱生成报告**不在 git 里**（保持仓库干净），但已完整包含在离线快照 tar 中。
+
