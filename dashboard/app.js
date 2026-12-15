@@ -334,15 +334,16 @@
     { code: "csi_income", label: "收入 CSI", domain: "variables", format: (v) => fmtRatio(v, 4) },
   ];
 
-  function kpiCard(label, valueText, delta, isRate, higherIsWorse, note) {
+  function kpiCard(label, valueText, delta, isRate, higherIsWorse, note, badge) {
     let deltaHtml = '<span class="neutral">— 无对比</span>';
     if (delta !== null && delta !== undefined) {
       const arrow = trendArrow(delta, higherIsWorse);
       deltaHtml = `<span class="${arrow.cls}">${arrow.symbol} ${fmtDelta(delta, isRate)}</span>`;
     }
+    const badgeHtml = badge ? ` <span class="pill info">${escapeHtml(badge)}</span>` : "";
     return `
       <div class="kpi">
-        <div class="label">${escapeHtml(label)}</div>
+        <div class="label">${escapeHtml(label)}${badgeHtml}</div>
         <div class="value">${escapeHtml(valueText)}</div>
         <div class="meta">${deltaHtml}${note ? ` · ${escapeHtml(note)}` : ""}</div>
       </div>`;
@@ -1979,19 +1980,32 @@
     if (!data || !meta) return;
     const pricingMetrics = (meta.metrics || []).filter((metric) => metric.domain === "pricing");
     $("#pricing-hint").textContent = `观察月 ${data.period} · 窗口 ${data.window.start}~${data.window.end}`;
+    const legend = $("#pricing-layer-legend");
+    if (legend) {
+      legend.innerHTML = (data.layers || [])
+        .map(
+          (layer) =>
+            `<span class="pill info" title="指标层级">${escapeHtml(layer.code)} ${escapeHtml(layer.label)}</span>`,
+        )
+        .join("");
+    }
     $("#pricing-kpis").innerHTML = pricingMetrics
       .map((metric) => {
         const isRate = metric.unit === "%";
         const points = (data.series || []).map((row) => ({ period: row.period, value: row[metric.code] }));
         const summary = isRate ? seriesLastTwo(points, "value") : seriesRelChange(points, "value");
         const value = data.metrics[metric.code];
+        const layerBadge = metric.layer
+          ? `${metric.layer}${metric.layer_label ? ` ${metric.layer_label}` : ""}`
+          : "";
         return kpiCard(
           metric.name,
           pricingMetricFormat(metric, value),
           summary.change,
           isRate,
           metric.higher_is_worse,
-          `${metric.layer_label || ""}${summary.period ? ` · ${summary.period}` : ""}`,
+          summary.period || "",
+          layerBadge,
         );
       })
       .join("");

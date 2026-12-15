@@ -356,6 +356,14 @@ class PricingApiTests(unittest.TestCase):
         )
         self.assertEqual(pricing_metric["domain"], "pricing")
         self.assertEqual(pricing_metric["layer"], "L1")
+        self.assertEqual(pricing_metric["layer_label"], "额度授信")
+
+    def test_dashboard_exposes_pricing_layer_badge(self) -> None:
+        index = self.client.get("/").text
+        script = self.client.get("/app.js").text
+        self.assertIn('id="pricing-layer-legend"', index)
+        self.assertIn("pricing-layer-legend", script)
+        self.assertIn("layerBadge", script)
 
     def test_pricing_endpoint(self) -> None:
         payload = self.client.get("/api/pricing", params={"lookback": 6}).json()

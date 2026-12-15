@@ -173,6 +173,8 @@ main { padding: 20px 28px 48px; max-width: 1440px; margin: 0 auto; }
 .kpi .up { color: var(--danger); }
 .kpi .down { color: var(--ok); }
 .kpi .neutral { color: var(--muted); }
+.kpi .label .pill { margin-left: 4px; }
+.layer-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: right; }
