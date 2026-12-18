@@ -824,6 +824,7 @@ def run_trend_analysis(
             "window": payload["window"],
             "knowledge_citations": payload["knowledge"]["count"],
             "hitl_status": decision.status,
+            "origin": str(request.get("origin") or "analysis"),
         }
         if run_id:
             metadata["run_id"] = run_id
@@ -1006,6 +1007,7 @@ def run_backtest_analysis(
             "window": payload["window"],
             "knowledge_citations": payload["knowledge"]["count"],
             "hitl_status": decision.status,
+            "origin": str(request.get("origin") or "analysis"),
         }
         if run_id:
             metadata["run_id"] = run_id
@@ -1624,10 +1626,12 @@ def run_drilldown_analysis(
     if persist:
         metadata: dict[str, Any] = {
             "metric": metric.code,
+            "metrics": [metric.code],
             "current_period": current_period,
             "dimensions": [item["dimension"] for item in breakdowns],
             "knowledge_citations": payload["knowledge"]["count"],
             "hitl_status": decision.status,
+            "origin": str(request.get("origin") or "analysis"),
         }
         if run_id:
             metadata["run_id"] = run_id

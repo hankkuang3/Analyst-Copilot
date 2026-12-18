@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -92,6 +93,38 @@ class ChatEndpointTests(unittest.TestCase):
             "/api/chat", json={"message": "趋势", "sql": "select 1"}
         )
         self.assertEqual(response.status_code, 422)
+
+    def test_chat_streams_sse_events_with_done_payload(self) -> None:
+        response = self.client.post(
+            "/api/chat",
+            json={"message": "近 6 个月放款成功率趋势", "session_id": "api-sse"},
+            headers={"Accept": "text/event-stream"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/event-stream", response.headers["content-type"])
+        body = response.text
+        events = {}
+        for block in body.split("\n\n"):
+            if not block.strip():
+                continue
+            lines = block.splitlines()
+            name = next(
+                (line[7:] for line in lines if line.startswith("event: ")), None
+            )
+            data = next(
+                (line[6:] for line in lines if line.startswith("data: ")), "{}"
+            )
+            self.assertIsNotNone(name)
+            events.setdefault(name, []).append(json.loads(data))
+        self.assertIn("start", events)
+        self.assertIn("done", events)
+        stages = {item.get("stage") for item in events.get("step", [])}
+        self.assertIn("intent", stages)
+        self.assertIn("analysis", stages)
+        done = events["done"][0]
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["session_id"], "api-sse")
+        self.assertTrue(done["run_id"])
 
 
 if __name__ == "__main__":

@@ -48,6 +48,29 @@ class LLMSlotExtractionTests(unittest.TestCase):
         self.assertEqual(slots.scenario, "trend")
         self.assertEqual(slots.metric_codes, ("risk_mob12_90_amount_rate",))
 
+    def test_llm_cannot_override_regex_resolved_metric(self) -> None:
+        slots, meta = extract_slots_with_llm(
+            "近 6 个月放款成功率趋势",
+            catalog=self.catalog,
+            months=MONTHS,
+            llm=fake_llm({"scenario": "trend", "metric_code": "order_pass_rate"}),
+            audit=False,
+        )
+        self.assertEqual(slots.metric_codes, ("order_disburse_rate",))
+        self.assertTrue(
+            any("conflicts with regex" in item for item in meta["rejected"])
+        )
+
+    def test_llm_disambiguates_multiple_regex_candidates(self) -> None:
+        slots, meta = extract_slots_with_llm(
+            "看一下通过率",
+            catalog=self.catalog,
+            months=MONTHS,
+            llm=fake_llm({"metric_code": "order_pass_rate"}),
+            audit=False,
+        )
+        self.assertEqual(slots.metric_codes, ("order_pass_rate",))
+
     def test_unknown_metric_code_is_rejected_and_regex_kept(self) -> None:
         slots, meta = extract_slots_with_llm(
             "看一下通过率",
@@ -109,6 +132,19 @@ class LLMSlotExtractionTests(unittest.TestCase):
         )
         self.assertIsNone(slots.as_of)
         self.assertIn("as_of=2024-01", meta["rejected"])
+
+    def test_llm_cannot_override_regex_relative_period(self) -> None:
+        slots, meta = extract_slots_with_llm(
+            "上个月 笔数通过率趋势",
+            catalog=self.catalog,
+            months=MONTHS,
+            llm=fake_llm({"as_of": MONTHS[0]}),
+            audit=False,
+        )
+        self.assertEqual(slots.as_of, MONTHS[-2])
+        self.assertTrue(
+            any(item.startswith(f"as_of={MONTHS[0]}") for item in meta["rejected"])
+        )
 
     def test_code_fence_and_thresholds_are_parsed(self) -> None:
         raw = '```json\n{"scenario": "backtest", "thresholds": [620]}\n```'

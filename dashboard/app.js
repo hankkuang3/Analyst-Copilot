@@ -1345,8 +1345,12 @@
       const body = full
         ? `<div class="citation-text md small">${renderMarkdown(item.text)}</div>`
         : `<p class="citation-text small">${escapeHtml(snippet(item.text))}</p>`;
-      const open = item.source
-        ? `<a class="small citation-open" href="/api/knowledge/documents/${documentUrl(item.source)}" target="_blank" rel="noopener">打开文档</a>`
+      const source = String(item.source || "");
+      const isReport = source.startsWith("report:");
+      const open = source
+        ? isReport
+          ? `<a class="small citation-open" href="/api/reports/${encodeURIComponent(source.slice(7))}/download" target="_blank" rel="noopener">打开报告</a>`
+          : `<a class="small citation-open" href="/api/knowledge/documents/${documentUrl(source)}" target="_blank" rel="noopener">打开文档</a>`
         : "";
       return `
       <li class="citation">
@@ -1430,15 +1434,24 @@
     if (!knowledge) return "";
     const citations = knowledge.citations || [];
     const structured = knowledge.structured || null;
+    const answer = knowledge.answer || "";
     const hit = citations.length > 0 || Boolean(structured);
     const query = knowledge.query
       ? `<span class="hint">检索：${escapeHtml(snippet(knowledge.query, 60))}</span>`
       : "";
-    const badge = structured
-      ? "结构化口径"
-      : hit
-        ? `命中 ${citations.length} 条`
-        : "未命中";
+    const badge = answer
+      ? "AI 作答"
+      : structured
+        ? "结构化口径"
+        : hit
+          ? `命中 ${citations.length} 条`
+          : "未命中";
+    const answerHtml = answer
+      ? `<div class="knowledge-answer">
+          <div class="small muted">本地大模型基于检索片段作答（[n] 为引用编号），请人工复核：</div>
+          <div class="md">${renderMarkdown(answer)}</div>
+        </div>`
+      : "";
     const citationsHtml =
       structured && !citations.length
         ? ""
@@ -1449,6 +1462,7 @@
         <span class="pill ${hit ? "ok" : "high"}">${escapeHtml(badge)}</span>
         ${query}
       </div>
+      ${answerHtml}
       ${structured ? renderGlossaryCard(structured) : ""}
       ${citationsHtml}
     </section>`;
@@ -2333,11 +2347,19 @@
   function renderChatReport(data) {
     const output = $("#analysis-output");
     const markdown = data.markdown || data.message || "";
+    const historyNote = data.history
+      ? `<div class="llm-note history-note">口径标识：${escapeHtml(data.history.label)}（${escapeHtml(data.history.as_of || "")}）${
+          data.history.report_id ? ` · 归档报告 ${escapeHtml(data.history.report_id)}` : ""
+        }</div>`
+      : "";
+    const toolNote = data.agent
+      ? `<div class="llm-note tool-note">受控 Agent · 只读工具 ${escapeHtml(data.tool || data.agent.tool || "")} · ${Number(data.agent.step_count || 1)} 步</div>`
+      : "";
     const aiNote = data.ai_summary
       ? '<div class="llm-note">AI 摘要由模型基于确定性指标生成，需人工复核</div>'
       : "";
     output.innerHTML =
-      `${aiNote}<div class="md">${renderMarkdown(markdown)}</div>${renderKnowledgeBlock(data.knowledge)}`;
+      `${historyNote}${toolNote}${aiNote}<div class="md">${renderMarkdown(markdown)}</div>${renderKnowledgeBlock(data.knowledge)}`;
     const link = $("#analysis-download");
     if (data.report && data.report.id) {
       link.href = `/api/reports/${encodeURIComponent(data.report.id)}/download`;
@@ -2349,14 +2371,76 @@
     renderHitl(null);
   }
 
-  async function sendChat(message) {
-    appendChatMessage("user", message);
-    const pending = appendChatMessage("assistant", "分析中…");
-    try {
-      const data = await api("/api/chat", {
+  function parseSseBlock(block) {
+    let event = "message";
+    let data = "";
+    block.split(/\r?\n/).forEach((line) => {
+      if (line.startsWith("event: ")) event = line.slice(7).trim();
+      else if (line.startsWith("data: ")) data += line.slice(6);
+    });
+    let payload = {};
+    if (data) {
+      try { payload = JSON.parse(data); } catch { payload = { detail: data }; }
+    }
+    return { event, payload };
+  }
+
+  async function chatStream(message, onStep) {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ message, session_id: state.chatSession }),
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      let detail = response.statusText;
+      try { detail = JSON.parse(text).detail || detail; } catch { /* keep statusText */ }
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    if (!response.body || !response.body.getReader) {
+      return api("/api/chat", {
         method: "POST",
         body: JSON.stringify({ message, session_id: state.chatSession }),
       });
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let done = null;
+    const consume = (block) => {
+      if (!block.trim()) return;
+      const { event, payload } = parseSseBlock(block);
+      if (event === "step") onStep(payload);
+      else if (event === "done") done = payload;
+      else if (event === "error") throw new Error(payload.detail || "对话处理失败");
+    };
+    while (true) {
+      const { value, done: finished } = await reader.read();
+      if (finished) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n\n")) !== -1) {
+        consume(buffer.slice(0, index));
+        buffer = buffer.slice(index + 2);
+      }
+    }
+    if (buffer.trim()) consume(buffer);
+    if (!done) throw new Error("对话流提前结束，未收到最终结果");
+    return done;
+  }
+
+  async function sendChat(message) {
+    appendChatMessage("user", message);
+    const pending = appendChatMessage("assistant", "分析中…");
+    const steps = [];
+    const onStep = (step) => {
+      if (!step || !step.label) return;
+      steps.push(step.label);
+      const visible = steps.slice(-3).join(" → ");
+      pending.textContent = `分析中…（${steps.length} 步）${visible}`;
+    };
+    try {
+      const data = await chatStream(message, onStep);
       pending.remove();
       if (data.session_id) state.chatSession = data.session_id;
       if (data.status === "completed") {
@@ -2366,21 +2450,35 @@
         const echo = report && full.endsWith(report)
           ? full.slice(0, full.length - report.length).trim()
           : "";
-        const summary = data.report && data.report.id
-          ? `**分析完成** · 报告已渲染到右侧「分析结果」，并归档为 \`${data.report.id}\`。`
-          : "**分析完成** · 报告已渲染到右侧「分析结果」。";
+        const historyLine = data.history
+          ? `**口径** · ${data.history.label}（${data.history.as_of || ""}）${
+              data.history.mode === "archived"
+                ? "：直接返回该期间归档报告原文。"
+                : "：未找到归档报告，已按当前口径重算，本次重算不归档。"
+            }`
+          : "";
+        const summary = data.agent
+          ? `**工具完成** · 只读工具 \`${data.tool || data.agent.tool}\` 由确定性引擎执行（${Number(data.agent.step_count || 1)} 步），结果已渲染到右侧「分析结果」。`
+          : data.report && data.report.id
+            ? `**分析完成** · 报告已渲染到右侧「分析结果」，并归档为 \`${data.report.id}\`。`
+            : "**分析完成** · 报告已渲染到右侧「分析结果」。";
         const aiNote = data.ai_summary
           ? "**AI 摘要** · 模型已基于确定性指标补充解读，内容需人工复核。"
           : "";
-        const status = data.slot_source === "llm" ? "completed · LLM 填槽" : "completed";
+        const labels = [data.slot_source === "llm" ? "LLM 填槽" : null];
+        if (data.history) labels.push(data.history.label);
+        if (data.tool) labels.push(`工具 ${data.tool}`);
+        const status = ["completed", ...labels.filter(Boolean)].join(" · ");
         appendChatMarkdown(
           "assistant",
-          [echo, summary, aiNote].filter(Boolean).join("\n\n"),
+          [echo, historyLine, summary, aiNote].filter(Boolean).join("\n\n"),
           status,
         );
-        if (data.report) {
+        if (data.agent) {
+          toast(`工具 ${data.tool || data.agent.tool} 执行完成`);
+        } else if (data.report) {
           toast(`分析完成，已归档报告 ${data.report.id}`);
-          loadReports(true);
+          if (!data.history || data.history.mode !== "archived") loadReports(true);
         } else {
           toast("分析完成");
         }

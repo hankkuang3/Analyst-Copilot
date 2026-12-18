@@ -1,10 +1,10 @@
 """Lexical relevance scoring (BM25) for the local prototype knowledge base.
 
-The stored hash-embedding vectors are deterministic but carry no semantic
-signal, so cosine distance is essentially noise for ranking. Retrieval is
-therefore ranked and gated with a classic BM25 term-overlap score built on the
-same tokenizer used by the embeddings. No external model or new dependency is
-introduced, and the score is fully deterministic.
+BM25 is always computed and acts as the lexical backbone and relevance gate of
+hybrid retrieval; when the store was built with a semantic embedding model
+(e.g. ``bge-m3``), :mod:`rag_knowledge.qa` fuses semantic hits into this ranking
+with reciprocal-rank fusion. The score itself is deterministic and depends only
+on term overlap (same tokenizer as the hash embeddings).
 """
 
 from __future__ import annotations

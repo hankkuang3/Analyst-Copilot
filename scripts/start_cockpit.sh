@@ -36,9 +36,18 @@ if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
 fi
 
 # 3) 后台启动（脱离终端，日志落盘）
-echo "[start] provider=${PROVIDER} port=${PORT} log=${LOG_FILE}"
-( cd "$ROOT" && ANALYST_LLM_PROVIDER="$PROVIDER" \
-  nohup "$PY" -m uvicorn analyst_copilot.cockpit.api:app \
+#    provider=ollama 时默认用本地 bge-m3 语义嵌入（检索混合召回）与 qwen2.5:14b-instruct
+#    生成式作答；否则用哈希嵌入 / 确定性输出。
+EXTRA_ENV=()
+if [[ "$PROVIDER" == "ollama" ]]; then
+  EMBED_MODEL="${RAG_EMBEDDING_MODEL:-bge-m3}"
+  EXTRA_ENV+=("OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:14b-instruct}")
+else
+  EMBED_MODEL="${RAG_EMBEDDING_MODEL:-hash}"
+fi
+echo "[start] provider=${PROVIDER} embedding=${EMBED_MODEL} port=${PORT} log=${LOG_FILE}"
+( cd "$ROOT" && ANALYST_LLM_PROVIDER="$PROVIDER" RAG_EMBEDDING_MODEL="$EMBED_MODEL" \
+  nohup env "${EXTRA_ENV[@]}" "$PY" -m uvicorn analyst_copilot.cockpit.api:app \
     --host 127.0.0.1 --port "$PORT" \
     </dev/null >>"$LOG_FILE" 2>&1 & )
 

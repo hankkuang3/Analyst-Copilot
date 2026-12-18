@@ -9,12 +9,15 @@ Run locally with::
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 from pathlib import Path
+import queue
+import threading
 from typing import Any, Iterator
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,12 +34,14 @@ from analyst_copilot.cockpit.analysis import (
 )
 from analyst_copilot.cockpit.catalog import DOMAIN_LABELS
 from analyst_copilot.cockpit.dialogue_orchestrator import DialogueOrchestrator
+from analyst_copilot.cockpit.dialogue_llm import default_chat
 from analyst_copilot.cockpit.glossary import glossary_answer
 from analyst_copilot.cockpit.hitl import resolve_pending
 from analyst_copilot.cockpit.knowledge import (
     SEARCH_MISS_NOTE,
     knowledge_block,
     references_for_queries,
+    structured_context,
 )
 from analyst_copilot.cockpit.metrics import (
     DIMENSION_COLUMNS,
@@ -623,29 +628,8 @@ def create_analysis(
     return payload
 
 
-@app.post("/api/chat")
-def create_chat_turn(
-    request: ChatRequest,
-    warehouse: CockpitWarehouse = Depends(get_warehouse),
-    catalog: Catalog = Depends(get_catalog),
-    llm: LLMConfig | None = Depends(get_llm_config),
-) -> dict[str, Any]:
-    """对话式专题分析：自然语言 -> 白名单槽位 -> 确定性分析引擎。"""
-
-    message = request.message.strip()
-    if not message:
-        raise HTTPException(status_code=400, detail="message 不能为空")
-    session_id = (request.session_id or "default").strip() or "default"
-    orchestrator = DialogueOrchestrator(
-        catalog=catalog,
-        warehouse=warehouse,
-        memory=_DIALOGUE_MEMORY,
-        config=llm,
-    )
-    try:
-        result = orchestrator.handle(message, session_id=session_id, persist=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+def _chat_response(result: Any, llm: LLMConfig | None) -> dict[str, Any]:
+    """Serialise one dialogue turn for both the JSON and SSE endpoints."""
 
     payload = result.payload or {}
     return {
@@ -659,14 +643,108 @@ def create_chat_turn(
         "report_path": result.report_path,
         "pending": result.pending,
         "slot_source": result.slot_source,
+        "history": result.history,
+        "agent": result.agent,
+        "tool": (result.agent or {}).get("tool"),
         "knowledge": payload.get("knowledge"),
         "glossary": payload.get("glossary"),
+        "history_report": payload.get("history_report"),
         "sql": payload.get("sql"),
         "markdown": payload.get("markdown"),
         "report": payload.get("report"),
         "ai_summary": bool(payload.get("llm_narrative")),
         "llm": _llm_meta(llm),
     }
+
+
+def _sse_event(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/chat")
+def create_chat_turn(
+    request: ChatRequest,
+    raw_request: Request,
+    warehouse: CockpitWarehouse = Depends(get_warehouse),
+    catalog: Catalog = Depends(get_catalog),
+    llm: LLMConfig | None = Depends(get_llm_config),
+) -> Any:
+    """对话式专题分析：自然语言 -> 白名单槽位/受控工具 -> 确定性引擎。
+
+    ``Accept: text/event-stream`` streams ``start`` / ``step`` / ``done`` (or
+    ``error``) SSE events so the UI can show step progress; any other Accept
+    keeps the one-shot JSON contract.
+    """
+
+    message = request.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="message 不能为空")
+    session_id = (request.session_id or "default").strip() or "default"
+    agent_llm = (
+        default_chat
+        if (llm is not None and llm.provider != "none" and llm.api_key)
+        else None
+    )
+
+    def build() -> DialogueOrchestrator:
+        return DialogueOrchestrator(
+            catalog=catalog,
+            warehouse=warehouse,
+            memory=_DIALOGUE_MEMORY,
+            config=llm,
+            agent_llm=agent_llm,
+        )
+
+    accepts = raw_request.headers.get("accept", "")
+    if "text/event-stream" not in accepts:
+        try:
+            result = build().handle(message, session_id=session_id, persist=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _chat_response(result, llm)
+
+    def stream() -> Iterator[str]:
+        events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        holder: dict[str, Any] = {}
+        orchestrator = build()
+
+        def on_step(step: dict[str, Any]) -> None:
+            events.put({"type": "step", **step})
+
+        def worker() -> None:
+            try:
+                holder["result"] = orchestrator.handle(
+                    message,
+                    session_id=session_id,
+                    persist=True,
+                    on_step=on_step,
+                )
+            except Exception as exc:  # noqa: BLE001 - surfaced as an SSE error event
+                holder["error"] = str(exc)
+            finally:
+                events.put(None)
+
+        thread = threading.Thread(target=worker, daemon=True, name="chat-stream")
+        thread.start()
+        yield _sse_event("start", {"session_id": session_id, "message": message})
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            yield _sse_event("step", item)
+        thread.join(timeout=5)
+        if "result" in holder:
+            yield _sse_event("done", _chat_response(holder["result"], llm))
+        else:
+            yield _sse_event(
+                "error", {"detail": holder.get("error", "对话处理失败")}
+            )
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/reports")
@@ -706,14 +784,58 @@ def download_report(report_id: str) -> PlainTextResponse:
     )
 
 
+def _knowledge_answer(
+    question: str,
+    references: list[Any],
+    structured: dict[str, Any] | None,
+    llm: LLMConfig | None,
+) -> str | None:
+    """Best-effort grounded answer generated by the configured LLM."""
+
+    if llm is None or llm.provider == "none" or not llm.api_key:
+        return None
+    if not references and not structured:
+        return None
+    from rag_knowledge.qa import generate_answer
+
+    return generate_answer(
+        question,
+        references,
+        extra_context=structured_context(structured),
+        config=llm,
+    )
+
+
 @app.get("/api/knowledge/search")
 def read_knowledge_search(
     q: str = Query(..., min_length=1, max_length=200),
     top_k: int = Query(default=4, ge=1, le=10),
+    scenario: str | None = Query(default=None, description="限定归档报告场景"),
+    metric: str | None = Query(default=None, description="限定归档报告指标 code"),
+    report_id: str | None = Query(default=None, description="限定归档报告 id"),
+    effective_date: str | None = Query(
+        default=None, description="限定归档报告期间 YYYY-MM"
+    ),
     warehouse: CockpitWarehouse = Depends(get_warehouse),
     catalog: Catalog = Depends(get_catalog),
+    llm: LLMConfig | None = Depends(get_llm_config),
 ) -> dict[str, Any]:
-    references = references_for_queries([q], top_k=top_k)
+    metadata_filter = {
+        key: value
+        for key, value in (
+            ("scenario", scenario),
+            ("metric", metric),
+            ("report_id", report_id),
+            ("effective_date", effective_date),
+        )
+        if value
+    } or None
+    references = references_for_queries(
+        [q],
+        top_k=top_k,
+        include_reports=True,
+        metadata_filter=metadata_filter,
+    )
     payload = knowledge_block(references, query=q)
     # Structured caliber/field answers are deterministic and take precedence over
     # BM25 snippets; the citations remain as "read more" context underneath.
@@ -728,6 +850,10 @@ def read_knowledge_search(
     payload["hit"] = bool(payload["hit"] or structured)
     payload["top_k"] = top_k
     payload["hits"] = payload["citations"]
+    answer = _knowledge_answer(q, references, structured, llm)
+    if answer:
+        payload["answer"] = answer
+        payload["answer_source"] = "llm"
     return payload
 
 

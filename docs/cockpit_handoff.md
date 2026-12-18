@@ -2,8 +2,12 @@
 
 > 用途：**让新的会话或新 agent 在没有上下文的情况下，读完本文档即可继续开发。**
 > 适用范围：`analyst_copilot/cockpit/`（后端 API + 分析引擎）、`dashboard/`（前端）、`rag_knowledge/`（知识库）。
-> 最近更新：2026-12-14
-> 当前测试基线：`315 passed, 49 subtests passed`（`python -m pytest -q`，约 37s）
+> 最近更新：2026-12-18
+> 当前测试基线：`355 passed, 49 subtests passed`（`python -m pytest -q`，约 42s）
+>
+> 2026-12-17 本轮：知识检索升级为「BM25 + bge-m3 语义向量 RRF 混合召回（带相似度闸门）」+ 本地 ollama 生成式带引用作答；历史报告（`analyst_copilot/reports/cockpit/*.md`+`.json`）已入索引（默认仅「知识检索」可见，分析引用仍只引用口径文档）；`放款成功率` 别名 → `order_disburse_rate`，且 LLM 槽位不再覆盖正则已唯一解析的指标。
+>
+> 2026-12-18 本轮（Phase B/C，见 §2.12）：历史口径查档（`history.py` + `reports.find_report`：命中归档返回「历史口径」原文，未命中按当前口径重算并标 `origin=qa_recompute`，重算永不入历史/索引）；受控 Agent 工具循环（`agent_tools.py` 只读白名单 attribution/vintage/rollrate + `dialogue_orchestrator` 有界 decide→act→observe，LLM 只选工具与参数，不计算）；`/api/chat` 支持 `Accept: text/event-stream` 的 SSE 步骤进度（`start`/`step`/`done`/`error`），前端逐步回显；报告增量 ingest（`source_mtime` 跳过未变更，模型不一致时拒绝隐式重建集合保护口径文档）。
 
 ---
 
@@ -233,6 +237,22 @@ conda activate risk-agent          # Python 3.12，已装好依赖，无需新�
 - **文档**：`docs/credit_limit_pricing_methodology.md`（方法论 + DCS 映射）、`rag_knowledge/documents/credit_limit_pricing.md`（RAG 摘要，已 ingest）、`docs/cockpit_overview_caliber.md §11`。
 - **测试**：`analyst_copilot/tests/test_cockpit_pricing.py` 28 项；全量基线 `315 passed, 49 subtests`。
 
+### 2.12 历史口径查档 + 受控 Agent + SSE（Phase B/C，本轮）
+
+- **历史口径（Phase B）**
+  - `cockpit/dialogue.py`：相对时间词（`三个月前` / `上个月` / `去年12月`）按观测月轴解析（`_detect_as_of`），越界返回 `None` 不猜测；`dialogue_llm._merge` 中 LLM 不得覆盖正则已解析的 `as_of`。
+  - `cockpit/reports.py`：`find_report(scenario, as_of, metric_code, filters, exclude_origins=("qa_recompute",))` 精确匹配场景/期间/筛选对与 `metadata.metrics`（兼容 `metadata.metric`），按 `created_at` 取最新。
+  - `cockpit/history.py`：`is_historical` / `lookup_archived_report` / `history_payload` / `history_notice`，标签固定为「历史口径」与「当前口径重算」。
+  - `dialogue_orchestrator`：`as_of` 早于最新月时先查档；命中直接返回归档报告原文（`payload.history_report` / `report_path`）；未命中在请求上置 `origin="qa_recompute"` 按当前口径重算（`run_analysis` 写入 metadata.origin），并在 Markdown 顶部加口径标识。QA 重算报告**永不作为历史返回**，也不进入报告知识库索引（`report_loader._is_searchable_report`）。
+- **受控 Agent 工具循环（Phase C）**
+  - `cockpit/agent_tools.py`：只读白名单 `ALLOWED_TOOLS = ("analysis","attribution","vintage","rollrate")`；`run_tool` 仅分发 attribution / vintage / rollrate 到既有确定性引擎（`build_attribution_view` / `vintage_snapshot` / `roll_rate_snapshot`），参数全部经目录与数仓校验（`ToolArgumentError`），`analysis` 仍走既有槽位/引擎链路。
+  - `dialogue_orchestrator`：仅当注入 `agent_llm` 且命中工具线索（`账龄/vintage/迁移/滚动率/归因/拆解/贡献/驱动`）时进入 Agent；`AGENT_PLAN_PROMPT` 只让模型输出 `{action,tool,args}`，循环 `decide → act → observe` 最多 `AGENT_MAX_STEPS=3` 步，失败把 observation 回传重试，支持 `clarify`（`pending.kind="agent_clarify"`）与失败降级 `needs_guidance`；模型不可用/非法 JSON/返回 `analysis` 均回退确定性槽位流。工具结果附 `payload.agent{...}` 与「受控 Agent 执行回显」。
+- **SSE 步骤进度**：`POST /api/chat` 在 `Accept: text/event-stream` 时返回 SSE（`start` / 多个 `step` / `done` 或 `error`），由线程 + `queue.Queue` 实时转发 `on_step` 事件；其他 `Accept` 保持原 JSON 契约。`dialogue_orchestrator` 在 intent / knowledge / clarify / agent tool_call|tool_result|tool_error / history_hit|history_recompute / analysis / analysis_done 处发出步骤。响应新增 `history` / `agent` / `tool` / `history_report`。
+- **前端**：`dashboard/app.js` 改为 `fetch` + `ReadableStream` 解析 SSE 并逐步回显（`分析中…（N 步）`），渲染口径标识（`.llm-note.history-note`）与受控 Agent 工具标识（`.tool-note`），`styles.css` 增对应样式。
+- **知识库与懒加载**：`rag_knowledge/report_loader.py` 新增 `ingest_report_chunks`（按 `report_id` 的 `source_mtime` 跳过未变更；`--full` 强制；`origin=qa_recompute` 报告不入索引）；`vector_store.py` `semantic_search(filters=...)` / `report_source_mtimes()`，且 `_ensure_embedding_model` 在集合非空时**拒绝**隐式切换模型（防止懒加载/增量写入误清空口径文档）；`qa.retrieve_chunks(metadata_filter=...)` 支持 `scenario/effective_date/report_id/document_id`（Chroma 预过滤）与 `metric`（Python 侧按逗号列表匹配）；`rag_retriever.retrieve_documents(include_reports=True)` 在默认报告目录下按需增量入库（`COCKPIT_REPORT_DIR` 覆盖时由 CLI 管理），`/api/knowledge/search` 新增 `scenario/metric/report_id/effective_date` 过滤参数；`rag_knowledge/cli.py ingest-reports` 走增量并新增 `--full`。
+- **测试**：新增 `test_cockpit_history_phase_b.py`（相对时间、查档过滤/排序/排除 qa_recompute、标签、编排命中/重算）、`test_cockpit_agent.py`（工具校验与三大工具、工具线索门控、observation 回环重试、步数上限、clarify 续问、非法 JSON 回退）、`rag_knowledge/tests/test_report_ingest.py`（跳过/变更重入/过滤检索）、`test_cockpit_chat.py` SSE 用例、`test_dialogue_llm.py` as_of 不可覆盖用例；全量基线 `355 passed, 49 subtests`。
+- **E2E 冒烟（8124，ollama）**：`放款成功率怎么算` → 口径卡（`order_disburse_rate`）；`近 6 个月放款成功率趋势` → SSE `intent→analysis→analysis_done→done`；`上个月 MOB12-90+ 金额率趋势` → `as_of=2026-10`、`history.mode=recomputed`、`origin=qa_recompute`；`看下 MOB3-30 档位迁移` → `tool=rollrate`；`看下 FPD30 账龄曲线` → `tool=vintage`。
+
 ---
 
 ## 3. 阶段 3 / 4 / 5 验收对照（已全部交付）
@@ -365,7 +385,7 @@ conda activate risk-agent          # Python 3.12，已装好依赖，无需新�
 cd /Users/hankkuang/Code/risk-agent
 conda activate risk-agent
 
-# 1) 全量测试（基线：315 passed, 49 subtests）
+# 1) 全量测试（基线：331 passed, 49 subtests）
 python -m pytest -q
 
 # 2) 前端语法
@@ -478,7 +498,7 @@ curl -s "localhost:8123/api/audit?limit=5" | head -c 800
 ## 9. 中断后如何续作（给新 agent 的最短路径）
 
 1. 读本文件 **第 0 节** 了解边界与进度（阶段 1–5 已全部完成）。
-2. 跑 `python -m pytest -q`，确认基线仍为 `315 passed / 49 subtests`；若数字变了，先查清是哪次改动导致。
+2. 跑 `python -m pytest -q`，确认基线仍为 `331 passed / 49 subtests`；若数字变了，先查清是哪次改动导致。
 3. 看 `roadmap.md` 的「模块总表」与「阶段1–5 交付」确认已完成边界。
 4. 需要继续演进时，从 **第 7 节「后续可扩展方向」** 选题；改阶段 3/4/5 相关代码前先读 **2.5 / 2.6 / 2.7** 的不变量与 **第 6 节** 的坑。
 5. 改完按 **第 5 节** 验证，并回写 `roadmap.md` 与本文件基线。

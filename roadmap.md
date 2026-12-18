@@ -71,6 +71,7 @@
 - `api.py`：新增 `GET /api/knowledge/search?q=&top_k=`（`q` 长度 1–200、`top_k` 1–10，返回 `query/top_k/count/hit/citations/hits/note`），与报告引用走**同一条检索链路**（不新建第二个向量库）。
 - `dashboard/`：新增「审计与引用」tab 右栏「知识库检索」表单（`#knowledge-form` / `#knowledge-query` / `#knowledge-hits`）；分析结果渲染引用列表（`renderCitations` / `renderKnowledgeBlock`）；下钻结果加载时重置引用区。
 - 验收：`pytest analyst_copilot/tests/test_cockpit_stages.py` 覆盖 `knowledge_block` / `metric_query` / 引用去重 / 报告含 citation / 未命中走 `MISS_NOTE` / 检索端点正常态与空 query（422）。
+- 2026-12-17 RAG 升级（阶段3 增强）：`rag_knowledge/embeddings.py` 接入本地 Ollama `bge-m3` 语义嵌入（哈希保留为离线兜底）；`vector_store.py` 按集合元数据 `embedding_model` 自动迁移并新增 `semantic_search`（支持 `kind` 过滤）；`qa.py` 用 RRF 融合 BM25 与语义候选 + `SEMANTIC_MIN_SIMILARITY=0.55` 闸门，并新增基于 `LLMConfig` 的带 `[n]` 引用生成式作答；`report_loader.py` + `ingest-reports` 把历史报告（`.md`+`.json` 侧车）写入同一集合（`kind=report`，分析引用默认排除、知识检索可见）；新增 4 篇口径文档与 15 项测试；`放款成功率` 别名 → `order_disburse_rate`，LLM 槽位不得覆盖正则唯一匹配。
 
 ### 阶段4 交付（已完成）
 
@@ -134,6 +135,14 @@
 - **监控告警**：`alerts.yaml` 新增 6 个定价指标 + `min_sample` + `adjustment` 配置；`detect_alerts` 新增 `kind=adjustment` 事件量/风险回溯告警（仅提示，不自动调额/调价）；`glossary.py` 增补字段口径卡；`structure.py` 支持 `risk_grade`。
 - **前端**：新增「定额定价」tab（KPI、趋势、ABCD 结构、风险分档×定价分档矩阵、调额调价事件），指标目录与预警类型同步。
 - **文档 / 验收**：`docs/credit_limit_pricing_methodology.md`、`rag_knowledge/documents/credit_limit_pricing.md`（已 ingest）、`docs/cockpit_overview_caliber.md §11`、`docs/cockpit_handoff.md §2.11`；新增 `test_cockpit_pricing.py` 28 项；全量 `315 passed / 49 subtests`；`node --check dashboard/app.js` 通过。
+
+### 历史口径查档 + 受控 Agent + SSE（Phase B/C，已完成，2026-12-18）
+
+- **历史口径**：`dialogue.py` 支持相对时间（`三个月前`/`上个月`/`去年12月`，按观测月轴解析，越界返回 `None`），LLM 不得覆盖正则已解析的 `as_of`；`reports.find_report` 精确匹配场景/期间/筛选/指标并排除 `origin=qa_recompute`；`history.py` 提供「历史口径 / 当前口径重算」标签与提示；编排层先查归档（命中返回原文），未命中置 `origin="qa_recompute"` 重算且永不入历史或索引（`report_loader._is_searchable_report`）。
+- **受控 Agent**：`cockpit/agent_tools.py` 只读白名单（attribution / vintage / rollrate，`analysis` 仍走槽位引擎）；`dialogue_orchestrator` 注入 planner 后对工具线索走有界循环（≤3 步 decide→act→observe，失败回传 observation 重试，支持 clarify），LLM 只选工具与参数，不计算、不写 SQL；非法输出回退确定性槽位流。
+- **SSE**：`POST /api/chat` 支持 `Accept: text/event-stream`（`start`/`step`/`done`/`error`，线程+队列实时转发），前端 `fetch` 流式解析并逐步回显；其他 `Accept` 保留 JSON 契约。
+- **知识库懒加载**：`ingest_report_chunks` 按 `source_mtime` 增量、`--full` 全量；`semantic_search(filters=...)` / `retrieve_chunks(metadata_filter=...)` 支持按场景/期间/报告/指标过滤；集合非空时拒绝隐式切换嵌入模型（避免误清口径文档）。
+- **验收**：新增历史/Agent/增量入库/SSE 用例，全量 `355 passed, 49 subtests`；`node --check dashboard/app.js` 通过；8124 E2E（历史重算、rollrate、vintage、SSE 进度、放款成功率口径卡）通过。
 
 ## 四、里程碑建议
 

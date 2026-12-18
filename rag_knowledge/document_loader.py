@@ -14,6 +14,13 @@ class DocumentChunk:
     source: str
     chunk_index: int
     text: str
+    kind: str = "document"
+    scenario: str = ""
+    report_id: str = ""
+    #: Comma-separated metric codes an archived report analysed (pre-filter).
+    metrics: str = ""
+    #: Source file mtime, used for incremental (lazy) report re-ingest.
+    source_mtime: int = 0
 
     def metadata(self) -> dict[str, str | int]:
         return {
@@ -24,6 +31,11 @@ class DocumentChunk:
             "effective_date": self.effective_date,
             "source": self.source,
             "chunk_index": self.chunk_index,
+            "kind": self.kind,
+            "scenario": self.scenario,
+            "report_id": self.report_id,
+            "metrics": self.metrics,
+            "source_mtime": self.source_mtime,
         }
 
 

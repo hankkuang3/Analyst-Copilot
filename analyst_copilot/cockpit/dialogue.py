@@ -77,6 +77,9 @@ _MEASURE_ALIASES: dict[str, tuple[str, ...]] = {
 _EXPLICIT_ALIASES: dict[str, tuple[str, ...]] = {
     "通过率": ("order_pass_rate", "person_pass_rate"),
     "放款率": ("order_disburse_rate", "person_disburse_rate"),
+    # Analyst shorthand for the operational metric: 放款笔数 / 通过笔数,
+    # identical to order_disburse_rate (笔数放款率). Unambiguous, so no clarify.
+    "放款成功率": ("order_disburse_rate",),
     "放款量": ("disburse_amount",),
     "放款金额": ("disburse_amount",),
     "件均": ("avg_ticket_order", "avg_ticket_person"),
@@ -86,6 +89,27 @@ _EXPLICIT_ALIASES: dict[str, tuple[str, ...]] = {
 _AS_OF_PATTERN = re.compile(r"(20\d{2})\s*[-/.年]\s*(\d{1,2})")
 _LOOKBACK_PATTERN = re.compile(r"(?:最近|近|过去)\s*(\d{1,2})\s*个?\s*月")
 _LATEST_CUES = re.compile(r"最新|本月|当期|上个月末|当前")
+#: Relative period wording resolved against ``months`` (date-tool fallback).
+_RELATIVE_MONTHS_PATTERN = re.compile(
+    r"(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*个?\s*月前"
+)
+_LAST_MONTH_PATTERN = re.compile(r"上个月(?!末)|上月(?!末)")
+_LAST_YEAR_MONTH_PATTERN = re.compile(
+    r"去年\s*(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*月"
+)
+_CN_DIGITS = {
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
 _FILTER_PATTERN = re.compile(
     r"(渠道|客群|产品|地区|区域)\s*(?:=|:|为|是)\s*([\w\u4e00-\u9fff-]+)"
 )
@@ -296,6 +320,36 @@ def _detect_dimension(norm: str) -> str | None:
     return None
 
 
+def _month_shift(month: str, delta: int) -> str:
+    year, mon = int(month[:4]), int(month[5:7])
+    index = year * 12 + (mon - 1) + delta
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def _cn_number(token: str) -> int | None:
+    """Parse an Arabic or simple Chinese numeral (1-99) used for month counts."""
+
+    text = (token or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if text == "十":
+        return 10
+    if "十" in text:
+        left, _, right = text.partition("十")
+        if left and left not in _CN_DIGITS:
+            return None
+        if right and right not in _CN_DIGITS:
+            return None
+        tens = _CN_DIGITS[left] if left else 1
+        ones = _CN_DIGITS[right] if right else 0
+        return tens * 10 + ones
+    if len(text) == 1 and text in _CN_DIGITS:
+        return _CN_DIGITS[text]
+    return None
+
+
 def _detect_as_of(norm: str, months: Sequence[str]) -> str | None:
     match = _AS_OF_PATTERN.search(norm)
     if match:
@@ -306,7 +360,32 @@ def _detect_as_of(norm: str, months: Sequence[str]) -> str | None:
         if months and candidate not in months:
             return None
         return candidate
-    if months and _LATEST_CUES.search(norm):
+    if not months:
+        return None
+    # Relative wording is resolved against the observed month axis (date-tool
+    # fallback): the model can still fill ``as_of`` when it understands more.
+    relative = _RELATIVE_MONTHS_PATTERN.search(norm)
+    if relative:
+        offset = _cn_number(relative.group(1))
+        if offset and offset > 0:
+            candidate = _month_shift(str(months[-1]), -offset)
+            if candidate in months:
+                return candidate
+        return None
+    last_year = _LAST_YEAR_MONTH_PATTERN.search(norm)
+    if last_year:
+        month = _cn_number(last_year.group(1))
+        year = int(str(months[-1])[:4]) - 1
+        if month and 1 <= month <= 12:
+            candidate = f"{year:04d}-{month:02d}"
+            if candidate in months:
+                return candidate
+        return None
+    if _LAST_MONTH_PATTERN.search(norm):
+        if len(months) >= 2:
+            return str(months[-2])
+        return None
+    if _LATEST_CUES.search(norm):
         return str(months[-1])
     return None
 

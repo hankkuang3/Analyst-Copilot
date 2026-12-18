@@ -130,6 +130,66 @@ def search_reports(
     }
 
 
+def _normalized_filters(record: dict[str, Any]) -> dict[str, str]:
+    """Normalise a report's filter block to ``{dimension: value}``."""
+
+    raw = record.get("filters") or {}
+    if not isinstance(raw, dict):
+        return {}
+    if "dimension" in raw or "value" in raw:
+        dimension = str(raw.get("dimension") or "").strip().lower()
+        value = str(raw.get("value") or "").strip().lower()
+        return {dimension: value} if dimension and value else {}
+    return {
+        str(key).strip().lower(): str(value).strip().lower()
+        for key, value in raw.items()
+        if str(value).strip()
+    }
+
+
+def find_report(
+    *,
+    scenario: str,
+    as_of: str,
+    metric_code: str | None = None,
+    filters: dict[str, Any] | None = None,
+    exclude_origins: tuple[str, ...] = ("qa_recompute",),
+) -> dict[str, Any] | None:
+    """Return the newest archived report whose caliber matches the request.
+
+    Matching is exact on ``scenario`` / ``as_of`` / filter pairs, and (when
+    ``metric_code`` is given) on the report's saved metric list. QA recomputes
+    and other excluded origins are never returned as historical conclusions.
+    """
+
+    wanted_filters = {
+        str(key).strip().lower(): str(value).strip().lower()
+        for key, value in (filters or {}).items()
+        if str(value).strip()
+    }
+    for record in _load_all():
+        if str(record.get("scenario") or "") != scenario:
+            continue
+        if str(record.get("as_of") or "") != as_of:
+            continue
+        metadata = record.get("metadata") or {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        if str(metadata.get("origin") or "") in exclude_origins:
+            continue
+        if metric_code:
+            metrics = metadata.get("metrics")
+            if metrics is None:
+                single = metadata.get("metric")
+                metrics = [single] if single else []
+            if metric_code not in [str(item) for item in (metrics or [])]:
+                continue
+        if _normalized_filters(record) != wanted_filters:
+            continue
+        return record
+    return None
+
+
 def get_report(report_id: str) -> dict[str, Any]:
     directory = report_dir()
     identifier = _validate_id(report_id)

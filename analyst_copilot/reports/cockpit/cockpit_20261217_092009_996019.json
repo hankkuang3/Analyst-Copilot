@@ -1,0 +1,25 @@
+{
+  "id": "cockpit_20261217_092009_996019",
+  "title": "笔数通过率 趋势分析",
+  "scenario": "trend",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-17T17:20:09+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261217_092009_996019.md",
+  "metadata": {
+    "metrics": [
+      "order_pass_rate"
+    ],
+    "window": {
+      "start": "2025-12",
+      "end": "2026-11",
+      "months": 12
+    },
+    "knowledge_citations": 4,
+    "hitl_status": "continue",
+    "run_id": "run_20261217_091957_29b4d7"
+  }
+}

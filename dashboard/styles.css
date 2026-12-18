@@ -158,6 +158,16 @@ main { padding: 20px 28px 48px; max-width: 1440px; margin: 0 auto; }
   font-size: 12px;
   font-weight: 600;
 }
+.llm-note.history-note {
+  border-left-color: var(--warn);
+  background: #fff4e5;
+  color: var(--warn);
+}
+.llm-note.tool-note {
+  border-left-color: var(--ok);
+  background: #ecfdf3;
+  color: var(--ok);
+}
 
 .kpi-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 16px; }
 .kpi {

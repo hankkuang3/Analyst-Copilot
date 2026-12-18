@@ -134,6 +134,11 @@ def _default_chat(system: str, user: str, *, timeout: float = 20.0) -> str | Non
     return content if isinstance(content, str) else None
 
 
+#: Public alias: the orchestrator's agent planner shares the same degrade-to-None
+#: client (reads ANALYST_LLM_PROVIDER; never raises on network failure).
+default_chat = _default_chat
+
+
 def _merge(
     baseline: DialogueSlots,
     parsed: SlotExtraction,
@@ -151,10 +156,15 @@ def _merge(
 
     metric_codes = baseline.metric_codes
     if parsed.metric_code:
-        if catalog.has_metric(parsed.metric_code):
-            metric_codes = (parsed.metric_code,)
-        else:
+        if not catalog.has_metric(parsed.metric_code):
             rejected.append(f"metric_code={parsed.metric_code}")
+        elif len(baseline.metric_codes) == 1 and baseline.metric_codes[0] != parsed.metric_code:
+            # The regex extractor already resolved a single metric from an explicit
+            # name/alias; the model may fill a missing metric or disambiguate several
+            # candidates, but never override a deterministic match.
+            rejected.append(f"metric_code={parsed.metric_code} (conflicts with regex)")
+        else:
+            metric_codes = (parsed.metric_code,)
 
     dimension = baseline.dimension
     if parsed.dimension in DRILLDOWN_DIMENSIONS:
@@ -163,10 +173,15 @@ def _merge(
     as_of = baseline.as_of
     if parsed.as_of:
         candidate = parsed.as_of.strip()
-        if _valid_period(candidate, months):
-            as_of = candidate
-        else:
+        if not _valid_period(candidate, months):
             rejected.append(f"as_of={parsed.as_of}")
+        elif baseline.as_of and candidate != baseline.as_of:
+            # The regex extractor already resolved an explicit/relative period
+            # (e.g. 上个月 / 三个月前 / 2026-03) deterministically; the model may
+            # fill a missing period but never override that resolution.
+            rejected.append(f"as_of={candidate} (conflicts with regex)")
+        else:
+            as_of = candidate
 
     lookback = baseline.lookback_months
     if parsed.lookback_months is not None:

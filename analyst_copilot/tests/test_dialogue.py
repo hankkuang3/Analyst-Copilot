@@ -46,6 +46,11 @@ class DialogueSlotTests(unittest.TestCase):
         slots = self.slots("放款笔数")
         self.assertEqual(slots.metric_codes, ("order_disburse_cnt",))
 
+    def test_disburse_success_rate_maps_to_disburse_metric(self) -> None:
+        # 放款成功率 = 放款笔数 / 通过笔数, the same caliber as order_disburse_rate.
+        slots = self.slots("放款成功率怎么样")
+        self.assertEqual(slots.metric_codes, ("order_disburse_rate",))
+
     # --- risk bucket x measure ------------------------------------------
     def test_bucket_plus_measure_makes_one_code(self) -> None:
         slots = self.slots("mob12 的金额逾期率")
