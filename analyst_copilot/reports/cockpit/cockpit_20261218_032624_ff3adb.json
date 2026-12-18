@@ -1,0 +1,26 @@
+{
+  "id": "cockpit_20261218_032624_ff3adb",
+  "title": "笔数通过率 预警下钻分析（2026-11）",
+  "scenario": "drilldown",
+  "as_of": "2026-11",
+  "filters": {
+    "dimension": null,
+    "value": null
+  },
+  "created_at": "2026-12-18T11:26:24+08:00",
+  "report_path": "/Users/hankkuang/Code/risk-agent/analyst_copilot/reports/cockpit/cockpit_20261218_032624_ff3adb.md",
+  "metadata": {
+    "metric": "order_pass_rate",
+    "metrics": [
+      "order_pass_rate"
+    ],
+    "current_period": "2026-11",
+    "dimensions": [
+      "channel"
+    ],
+    "knowledge_citations": 4,
+    "hitl_status": "continue",
+    "origin": "analysis",
+    "run_id": "run_20261218_032606_c8fcb2"
+  }
+}
